@@ -11,10 +11,10 @@ import (
 // Publish, which assigns a monotonic seq, writes the NDJSON audit line, and
 // fans out to subscribers (TUI, future MCP progress). Audit NDJSON is always on.
 type Bus struct {
-	mu      sync.Mutex
-	seq     int
-	audit   io.Writer
-	subs    []chan Event
+	mu    sync.Mutex
+	seq   int
+	audit io.Writer
+	subs  []chan Event
 }
 
 // NewBus creates a Bus that writes every published event as one NDJSON line

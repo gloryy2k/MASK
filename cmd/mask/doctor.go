@@ -25,6 +25,7 @@ var doctorDeps = []depSpec{
 	{"jadx", "jadx", "cai jadx (github.com/skylot/jadx), them vao PATH"},
 	{"mitmproxy", "mitmdump", "pip install mitmproxy"},
 	{"python3", "python3", "can cho frida-tools / mitmproxy"},
+	{"openssl", "openssl", "can de tinh subject_hash_old cho 'mask setup' (cai system CA)"},
 }
 
 type depResult struct {

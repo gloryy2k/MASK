@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/glory/mask/internal/core"
 )
@@ -39,5 +40,17 @@ func printHuman(env *core.Envelope) {
 	}
 	for _, w := range env.Warnings {
 		fmt.Printf("○ warning[%s]: %s\n", w.Code, w.Msg)
+	}
+}
+
+// printPlanHuman renders a --plan (dry-run) step list for the terminal.
+func printPlanHuman(plan core.Plan) {
+	fmt.Printf("▶ %s --plan (dry run, %d buoc)\n", plan.Command, len(plan.Steps))
+	for _, s := range plan.Steps {
+		gated := ""
+		if s.Gated {
+			gated = " [GATED: " + s.Capability + "]"
+		}
+		fmt.Printf("  %d. %s%s\n     %s\n", s.N, s.Desc, gated, strings.Join(s.Argv, " "))
 	}
 }

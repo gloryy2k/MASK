@@ -1,0 +1,154 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/glory/mask/internal/binmgr"
+	"github.com/glory/mask/internal/certinstall"
+	"github.com/glory/mask/internal/core"
+	"github.com/glory/mask/internal/device"
+)
+
+type teardownOpts struct {
+	revertCert, revertProxy bool
+	approve                 bool
+}
+
+func newTeardownCmd() *cobra.Command {
+	var o teardownOpts
+	cmd := &cobra.Command{
+		Use:   "teardown",
+		Short: "Detach + kill frida-server + hoan nguyen cert/proxy neu duoc yeu cau",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runTeardown(device.RealExecutor{}, o)
+		},
+	}
+	cmd.Flags().BoolVar(&o.revertCert, "revert-cert", false, "go system CA da cai o 'mask setup' (gated)")
+	cmd.Flags().BoolVar(&o.revertProxy, "revert-proxy", false, "tat global proxy da dat o 'mask setup' (gated)")
+	cmd.Flags().BoolVar(&o.approve, "approve", false, "duyet truoc hanh dong device-wide (cert, proxy) cho lan chay nay")
+	return cmd
+}
+
+func runTeardown(ex device.Executor, o teardownOpts) error {
+	if flagProject == "" {
+		return emit("teardown", nil, nil, &core.Error{Code: "teardown.missing_project", Msg: "--project bat buoc", Where: "teardown"}, core.ExitUsage)
+	}
+	proj, dir, err := core.LoadProject(flagProject)
+	if err != nil {
+		return emit("teardown", nil, nil, &core.Error{Code: "teardown.project_not_found", Msg: err.Error(), Where: "teardown"}, core.ExitUsage)
+	}
+	serial := flagDevice
+	if serial == "" {
+		serial = proj.Device
+	}
+	if serial == "" {
+		return emit("teardown", nil, nil, &core.Error{Code: "teardown.missing_device", Msg: "--device bat buoc (hoac dat trong project.yaml)", Where: "teardown"}, core.ExitUsage)
+	}
+
+	audit, err := core.OpenAudit(dir)
+	if err != nil {
+		return emit("teardown", nil, nil, &core.Error{Code: "teardown.audit_failed", Msg: err.Error(), Where: "teardown"}, core.ExitGeneral)
+	}
+	defer audit.Close()
+	bus := core.NewBus(audit)
+	gate := core.NewGate(bus, cliApprover{approve: o.approve}, &proj.Scope)
+	ctx := context.Background()
+	runID := time.Now().UTC().Format("20060102T150405")
+	target := "device:" + serial
+
+	bus.Publish(core.Event{RunID: runID, Project: flagProject, Type: "action.started",
+		Fields: map[string]any{"action": "teardown", "target": serial}})
+
+	reverted := []string{}
+	fridaKilled := false
+
+	bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 1, "n": 3, "name": "kill frida-server", "status": "running"}})
+	if proj.LastSetup.FridaPort != 0 {
+		_, runErr := core.RunHarness(ctx, "teardown", false, func(s core.PlanStep) error {
+			_, _, e := ex.Exec(ctx, s.Argv)
+			return e
+		}, binmgr.TeardownPlan(serial, proj.LastSetup.FridaPort)...)
+		fridaKilled = runErr == nil
+	}
+	bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 1, "n": 3, "name": "kill frida-server", "status": statusOf(fridaKilled)}})
+
+	bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 2, "n": 3, "name": "revert cert", "status": "running"}})
+	if o.revertCert {
+		if proj.LastSetup.CertHash == "" {
+			bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 2, "n": 3, "name": "revert cert", "status": "skipped"}})
+		} else {
+			err := runGatedSteps(ctx, gate, core.ActorHuman, target, "go system CA",
+				certinstall.RevertPlan(serial, proj.LastSetup.CertHash), func(s core.PlanStep) error {
+					_, _, e := ex.Exec(ctx, s.Argv)
+					return e
+				})
+			if err != nil {
+				code := core.ExitGeneral
+				if errors.Is(err, core.ErrDenied) {
+					code = core.ExitDenied
+				}
+				return finishTeardown(bus, runID, reverted, fridaKilled, &core.Error{
+					Code: "teardown.cert_denied", Msg: err.Error(), Where: "teardown",
+				}, code)
+			}
+			reverted = append(reverted, "cert")
+			proj.LastSetup.CertHash, proj.LastSetup.CertRemotePath = "", ""
+			bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 2, "n": 3, "name": "revert cert", "status": "ok"}})
+		}
+	} else {
+		bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 2, "n": 3, "name": "revert cert", "status": "skipped"}})
+	}
+
+	bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 3, "n": 3, "name": "revert proxy", "status": "running"}})
+	if o.revertProxy && proj.LastSetup.ProxyAddr != "" {
+		err := gate.Execute(ctx, core.GatedAction{
+			Capabilities: []string{"device.wide.proxy"}, Target: target, Title: "tat global proxy",
+			Argv: []string{"adb", "-s", serial, "shell", "settings", "put", "global", "http_proxy", ":0"},
+			Run: func() error {
+				_, _, e := ex.Exec(ctx, []string{"adb", "-s", serial, "shell", "settings", "put", "global", "http_proxy", ":0"})
+				return e
+			},
+		})
+		if err != nil {
+			code := core.ExitGeneral
+			if errors.Is(err, core.ErrDenied) {
+				code = core.ExitDenied
+			}
+			return finishTeardown(bus, runID, reverted, fridaKilled, &core.Error{
+				Code: "teardown.proxy_denied", Msg: err.Error(), Where: "teardown",
+			}, code)
+		}
+		reverted = append(reverted, "proxy")
+		proj.LastSetup.ProxyAddr = ""
+		bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 3, "n": 3, "name": "revert proxy", "status": "ok"}})
+	} else {
+		bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 3, "n": 3, "name": "revert proxy", "status": "skipped"}})
+	}
+
+	_ = proj.Save(dir)
+	return finishTeardown(bus, runID, reverted, fridaKilled, nil, core.ExitOK)
+}
+
+func finishTeardown(bus *core.Bus, runID string, reverted []string, fridaKilled bool, errPayload *core.Error, code int) error {
+	clean := errPayload == nil
+	data := map[string]any{"reverted": reverted, "frida_killed": fridaKilled, "clean": clean}
+	bus.Publish(core.Event{RunID: runID, Type: "action.done", Fields: map[string]any{
+		"action": "teardown", "status": statusOf(clean),
+	}})
+	runID2 := runID
+	env := core.NewEnvelope("teardown", &runID2, data)
+	if errPayload != nil {
+		env.Fail(errPayload)
+	}
+	if flagJSON {
+		printJSON(env)
+	} else {
+		printHuman(env)
+	}
+	return exit(code)
+}

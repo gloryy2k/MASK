@@ -71,14 +71,24 @@ func containsStr(xs []string, x string) bool {
 	return false
 }
 
+// SetupState remembers what the last successful/partial `mask setup` did
+// device-wide, so `mask teardown` knows exactly what to revert (CONTRACTS §9).
+type SetupState struct {
+	CertHash       string `yaml:"cert_hash,omitempty" json:"cert_hash,omitempty"`
+	CertRemotePath string `yaml:"cert_remote_path,omitempty" json:"cert_remote_path,omitempty"`
+	ProxyAddr      string `yaml:"proxy_addr,omitempty" json:"proxy_addr,omitempty"`
+	FridaPort      int    `yaml:"frida_port,omitempty" json:"frida_port,omitempty"`
+}
+
 // ProjectConfig is project.yaml (CONTRACTS §3).
 type ProjectConfig struct {
-	SchemaVersion string `yaml:"schema_version" json:"schema_version"`
-	Name          string `yaml:"name" json:"name"`
-	Target        Target `yaml:"target" json:"target"`
-	Scope         Scope  `yaml:"scope" json:"scope"`
-	Device        string `yaml:"device,omitempty" json:"device,omitempty"`
-	Profile       string `yaml:"profile,omitempty" json:"profile,omitempty"`
+	SchemaVersion string     `yaml:"schema_version" json:"schema_version"`
+	Name          string     `yaml:"name" json:"name"`
+	Target        Target     `yaml:"target" json:"target"`
+	Scope         Scope      `yaml:"scope" json:"scope"`
+	Device        string     `yaml:"device,omitempty" json:"device,omitempty"`
+	Profile       string     `yaml:"profile,omitempty" json:"profile,omitempty"`
+	LastSetup     SetupState `yaml:"last_setup,omitempty" json:"last_setup,omitempty"`
 }
 
 // ProjectsRoot is ~/.mask/projects.
