@@ -15,17 +15,20 @@ import (
 // `mask devices` (W2+).
 type depSpec struct {
 	Name string
-	Bin  string
+	// Bins are candidate binary names tried in order (first found wins) —
+	// e.g. python3 isn't on PATH as "python3" on a lot of Windows installs,
+	// only as "python", while Linux/macOS usually have both.
+	Bins []string
 	Hint string
 }
 
 var doctorDeps = []depSpec{
-	{"adb", "adb", "cai Android platform-tools, them vao PATH"},
-	{"frida", "frida", "pip install frida-tools"},
-	{"jadx", "jadx", "cai jadx (github.com/skylot/jadx), them vao PATH"},
-	{"mitmproxy", "mitmdump", "pip install mitmproxy"},
-	{"python3", "python3", "can cho frida-tools / mitmproxy"},
-	{"openssl", "openssl", "can de tinh subject_hash_old cho 'mask setup' (cai system CA)"},
+	{"adb", []string{"adb"}, "cai Android platform-tools, them vao PATH"},
+	{"frida", []string{"frida"}, "pip install frida-tools"},
+	{"jadx", []string{"jadx"}, "cai jadx (github.com/skylot/jadx), them vao PATH"},
+	{"mitmproxy", []string{"mitmdump"}, "pip install mitmproxy"},
+	{"python3", []string{"python3", "python"}, "can cho frida-tools / mitmproxy"},
+	{"openssl", []string{"openssl"}, "can de tinh subject_hash_old cho 'mask setup' (cai system CA)"},
 }
 
 type depResult struct {
@@ -53,8 +56,11 @@ func runDoctor() error {
 	issues := 0
 	for _, d := range doctorDeps {
 		present := false
-		if _, err := exec.LookPath(d.Bin); err == nil {
-			present = true
+		for _, bin := range d.Bins {
+			if _, err := exec.LookPath(bin); err == nil {
+				present = true
+				break
+			}
 		}
 		r := depResult{Name: d.Name, Required: true, Present: present}
 		if !present {
