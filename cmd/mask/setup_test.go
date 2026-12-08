@@ -7,7 +7,9 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"math/big"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -191,6 +193,40 @@ func TestSetupDeniesCertWithoutApprove(t *testing.T) {
 		t.Fatalf("cert must not be recorded as installed when denied: %+v", proj.LastSetup)
 	}
 	_ = dir
+}
+
+// failTransport fails any real HTTP request — used to prove a code path
+// makes no network call without needing a live listener.
+type failTransport struct{}
+
+func (failTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("test: unexpected network call")
+}
+
+// TestSetupWithoutFridaVersionNeverCallsNetwork guards binmgr.Download's
+// auto-fetch (cmd/mask/setup.go): setupOpts{} built directly (as every test
+// here does, skipping cobra's --frida-version default) must never reach the
+// network even though --frida-server-bin is also empty.
+func TestSetupWithoutFridaVersionNeverCallsNetwork(t *testing.T) {
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("openssl not in PATH")
+	}
+	setupProjectFixture(t)
+	oldProject, oldJSON := flagProject, flagJSON
+	flagProject, flagJSON = "t1", true
+	defer func() { flagProject, flagJSON = oldProject, oldJSON }()
+
+	oldClient := http.DefaultClient
+	http.DefaultClient = &http.Client{Transport: failTransport{}}
+	defer func() { http.DefaultClient = oldClient }()
+
+	pem := genTestPEM(t)
+	_, err := captureStdout(t, func() error {
+		return runSetup(emulatorFake(), setupOpts{caCertPath: pem, approve: true})
+	})
+	if ee, ok := err.(*exitErr); ok && ee.code == 1 {
+		t.Fatalf("setup errored, possibly from an attempted network call: %v", err)
+	}
 }
 
 func TestSetupApprovedThenTeardownReverts(t *testing.T) {

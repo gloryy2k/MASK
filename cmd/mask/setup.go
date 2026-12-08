@@ -37,7 +37,7 @@ func newSetupCmd() *cobra.Command {
 	cmd.Flags().StringVar(&o.caCertPath, "ca-cert", "", "duong dan PEM (Burp/mitmproxy CA) de cai lam system cert (bat buoc)")
 	cmd.Flags().StringVar(&o.proxyAddr, "proxy-addr", "", "dia chi proxy host:port de dat global proxy (vd 10.0.2.2:8080 cho emulator); rong = bo qua buoc proxy")
 	cmd.Flags().StringVar(&o.fridaVersion, "frida-version", "16.4.1", "version frida-server (phai khop frida client)")
-	cmd.Flags().StringVar(&o.fridaBinPath, "frida-server-bin", "", "duong dan frida-server da giai nen tren host; rong = bo qua push/run (binmgr download la follow-on)")
+	cmd.Flags().StringVar(&o.fridaBinPath, "frida-server-bin", "", "duong dan frida-server da giai nen tren host; rong = tu tai tu GitHub release (cache tai ~/.mask/cache/frida-server)")
 	cmd.Flags().IntVar(&o.fridaPort, "frida-port", 0, "port frida-server tren 127.0.0.1 (0 = tu chon)")
 	cmd.Flags().BoolVar(&o.approve, "approve", false, "duyet truoc hanh dong device-wide (cert, proxy) cho lan chay nay")
 	_ = cmd.MarkFlagRequired("ca-cert")
@@ -174,13 +174,30 @@ func runSetup(ex device.Executor, o setupOpts) error {
 	step("frida-server", "running")
 	fridaInfo := map[string]any{"version": o.fridaVersion, "abi": cap.ABI.Value, "running": false}
 	fridaOK := false
-	if o.fridaBinPath == "" {
-		fridaInfo["note"] = "bo qua: chua co frida-server binary tren host (--frida-server-bin), tai/giai nen la follow-on"
+	fridaBinPath := o.fridaBinPath
+	// o.fridaVersion == "" means "don't even try auto-download" (as well as
+	// not knowing what to download) — the --frida-version flag always has a
+	// default via cobra, so a real CLI run never hits this; it's what keeps
+	// setupOpts{} built directly in tests from making a real network call.
+	if fridaBinPath == "" && o.fridaVersion != "" {
+		if abi, ok := cap.ABI.Value.(string); ok && abi != "" {
+			if cacheDir, cerr := binmgr.CacheDir(); cerr == nil {
+				if p, derr := binmgr.Download(ctx, cacheDir, o.fridaVersion, abi); derr == nil {
+					fridaBinPath = p
+					fridaInfo["downloaded"] = true
+				} else {
+					fridaInfo["download_error"] = derr.Error()
+				}
+			}
+		}
+	}
+	if fridaBinPath == "" {
+		fridaInfo["note"] = "bo qua: khong co frida-server (--frida-server-bin rong va tu-tai that bai, xem download_error)"
 	} else {
 		_, runErr := core.RunHarness(ctx, "setup", false, func(s core.PlanStep) error {
 			_, _, e := ex.Exec(ctx, s.Argv)
 			return e
-		}, binmgr.Plan(serial, o.fridaBinPath, port)...)
+		}, binmgr.Plan(serial, fridaBinPath, port)...)
 		if runErr != nil {
 			fridaInfo["note"] = "push/run frida-server loi: " + runErr.Error()
 		} else {
