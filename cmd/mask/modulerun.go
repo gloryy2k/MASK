@@ -110,7 +110,7 @@ func runModule(ctx context.Context, ex device.Executor, moduleName, pkg, serial,
 			})
 		},
 		Observe: func(ctx context.Context, m modes.Mode) ([]verify.HostObservation, error) {
-			return observeFromFlowLog(o.flowLog, o.targetHosts, time.Duration(o.windowSec)*time.Second)
+			return observeFromFlowLog(bus, runID, flagProject, o.flowLog, o.targetHosts, time.Duration(o.windowSec)*time.Second)
 		},
 		OnTry: func(m modes.Mode) {
 			bus.Publish(core.Event{RunID: runID, Type: "mode.try", Fields: map[string]any{"module": mod.Module, "mode": m.ID, "rung": m.Rung}})

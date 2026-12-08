@@ -104,6 +104,8 @@ func (m Model) renderMain(w, h int) string {
 	switch m.activeTab {
 	case tabFindings:
 		b.WriteString(m.renderFindings(w - 4))
+	case tabTraffic:
+		b.WriteString(m.renderTraffic(w - 4))
 	default:
 		b.WriteString(m.renderLog(w - 4))
 	}
@@ -111,7 +113,7 @@ func (m Model) renderMain(w, h int) string {
 }
 
 func (m Model) renderTabs() string {
-	tabs := []tab{tabLog, tabFindings}
+	tabs := []tab{tabLog, tabFindings, tabTraffic}
 	var rendered []string
 	for _, t := range tabs {
 		if t == m.activeTab {
@@ -120,7 +122,6 @@ func (m Model) renderTabs() string {
 			rendered = append(rendered, styleTab.Render(t.String()))
 		}
 	}
-	rendered = append(rendered, styleMuted.Render("Traffic (can mode engine W5/W6, chua co)"))
 	return strings.Join(rendered, " ")
 }
 
@@ -143,6 +144,44 @@ func (m Model) renderLog(w int) string {
 		} else {
 			b.WriteString(line)
 		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+// renderTraffic lists `flow` events parsed out of the audit log (CONTRACTS
+// §2: metadata only — host/method/path/status/decrypted, never a body; that
+// stays in `sample`, which this tab never reads).
+func (m Model) renderTraffic(w int) string {
+	if m.projectDir == "" {
+		return styleMuted.Render("khong co project — khong doc duoc audit.log")
+	}
+	if m.logErr != "" {
+		return styleBad.Render("✗ " + m.logErr)
+	}
+	flows := m.trafficLines()
+	if len(flows) == 0 {
+		return styleMuted.Render("chua co flow nao (chay 'mask run'/'mask mode' voi --flow-log truoc)")
+	}
+	var b strings.Builder
+	for i, l := range flows {
+		status := "decrypt?"
+		st := statusStyle("unknown")
+		if dec, ok := l.Raw["decrypted"].(bool); ok {
+			if dec {
+				status, st = "decrypted", statusStyle("ok")
+			} else {
+				status, st = "rejected", statusStyle("fail")
+			}
+		}
+		line := fmt.Sprintf("%s %-7s %v %v %v  [%s]",
+			shortTS(l.TS), l.Raw["method"], l.Raw["host"], l.Raw["path"], l.Raw["status"], status)
+		line = truncateW(line, w)
+		styled := st.Render(line)
+		if i == m.selected && m.activeTab == tabTraffic {
+			styled = styleSelected.Render(line)
+		}
+		b.WriteString(styled)
 		b.WriteString("\n")
 	}
 	return b.String()
@@ -182,15 +221,16 @@ func (m Model) renderHelp() string {
 		styleBold.Render("MASK TUI — tro giup"),
 		"",
 		"↑/k, ↓/j   di chuyen trong danh sach dang xem",
-		"Tab        chuyen Log <-> Findings",
+		"Tab        chuyen Log -> Findings -> Traffic",
 		"r          lam moi devices + log + findings",
 		"?          dong/mo man hinh nay",
 		"q, ctrl+c  thoat",
 		"",
-		styleMuted.Render("Traffic tab va approval queue song: can mode engine (W5)"),
-		styleMuted.Render("+ tls-probe (W6), ca hai cho W0 spike tren thiet bi thuc"),
-		styleMuted.Render("truoc khi chot kien truc (CLAUDE.md). Duyet hanh dong device-"),
-		styleMuted.Render("wide hien qua --approve khi chay 'mask setup'/'teardown'."),
+		styleMuted.Render("Traffic doc event `flow` tu audit.log (metadata: host/method/path/"),
+		styleMuted.Render("status/decrypted) - ghi boi 'mask run'/'mask mode --flow-log'. Khong"),
+		styleMuted.Render("co approval-queue song: duyet gated action hien qua --approve khi"),
+		styleMuted.Render("chay 'mask setup'/'teardown'/'mode'/'run' (can agent/MCP v1.x de"),
+		styleMuted.Render("duyet tu xa qua TUI)."),
 		"",
 		styleMuted.Render("nhan ? de quay lai"),
 	}

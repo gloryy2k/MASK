@@ -23,13 +23,18 @@ type tab int
 const (
 	tabLog tab = iota
 	tabFindings
+	tabTraffic
 )
 
 func (t tab) String() string {
-	if t == tabFindings {
+	switch t {
+	case tabFindings:
 		return "Findings"
+	case tabTraffic:
+		return "Traffic"
+	default:
+		return "Log"
 	}
-	return "Log"
 }
 
 // KeyMap centralizes bindings (tui-design skill: define centrally, not

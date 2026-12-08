@@ -36,8 +36,13 @@ func TestTabKeyTogglesActiveTab(t *testing.T) {
 	}
 	next, _ = nm.Update(tea.KeyMsg{Type: tea.KeyTab})
 	nm = next.(Model)
+	if nm.activeTab != tabTraffic {
+		t.Fatalf("tab key should switch to Traffic")
+	}
+	next, _ = nm.Update(tea.KeyMsg{Type: tea.KeyTab})
+	nm = next.(Model)
 	if nm.activeTab != tabLog {
-		t.Fatalf("tab key should switch back to Log")
+		t.Fatalf("tab key should cycle back to Log")
 	}
 }
 

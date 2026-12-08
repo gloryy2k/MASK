@@ -18,21 +18,28 @@ type SignalSource interface {
 }
 
 // FlowEvent is one line tls-probe reads from the evidence flow log: one
-// decrypted-or-rejected connection attempt, host-scoped.
-//
-// shortcut: FlowLogSource only reads this JSON-lines format; nothing in
-// MASK yet writes it. Upgrade: ship a small mitmproxy addon (request +
-// tls_failed_client hooks) that appends one FlowEvent per connection to
-// the project's evidence dir — W0's own session found mitmdump's default
-// stdout format is not reliably parseable (buffering swallowed flow lines
-// entirely under redirection, SSLKEYLOGFILE interference, etc.), so
-// scraping its human-readable log was deliberately not chosen here.
+// decrypted-or-rejected connection attempt, host-scoped. Written in practice
+// by tools/mitmproxy/flow_addon.py (`mitmdump -s tools/mitmproxy/flow_addon.py
+// --set flow_log=<path>`) — W0's own session found mitmdump's default
+// human-readable stdout log unreliable to scrape (buffering swallowed flow
+// lines entirely under redirection, SSLKEYLOGFILE/Avast noise), so this
+// reads a small addon's own JSON-lines output instead of that log.
 type FlowEvent struct {
 	Host      string `json:"host"`
 	Decrypted bool   `json:"decrypted"` // proxy completed a TLS handshake and saw the request
 	PinError  bool   `json:"pin_error"` // client rejected the proxy's cert (SSLPeerUnverified et al.)
 	Progress  bool   `json:"progress"`  // app kept running / moved forward after this connection
 	Timestamp string `json:"ts"`
+
+	// The rest are optional display/report metadata (CONTRACTS §2 `flow`
+	// event) — Observe()/Evaluate() never look at them, only s1/s2/s3 above.
+	Method      string `json:"method,omitempty"`
+	Path        string `json:"path,omitempty"`
+	Status      int    `json:"status,omitempty"`
+	ReqBytes    int    `json:"req_bytes,omitempty"`
+	RespBytes   int    `json:"resp_bytes,omitempty"`
+	TLS         string `json:"tls,omitempty"`
+	EvidenceRef string `json:"evidence_ref,omitempty"`
 }
 
 // FlowLogSource reads newline-delimited FlowEvent JSON already captured for

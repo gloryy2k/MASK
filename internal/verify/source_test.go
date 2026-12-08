@@ -40,6 +40,31 @@ func TestReadFlowLogRejectsMalformedLine(t *testing.T) {
 	}
 }
 
+// TestReadFlowLogParsesMitmproxyAddonOutput locks in interop with
+// tools/mitmproxy/flow_addon.py's actual field names/shape (request,
+// response, and tls_failed_client events for one host).
+func TestReadFlowLogParsesMitmproxyAddonOutput(t *testing.T) {
+	data := `{"host": "api.acme.com", "decrypted": true, "method": "POST", "path": "/login", "req_bytes": 42, "ts": "2026-12-08T14:22:07Z"}
+{"host": "api.acme.com", "decrypted": true, "status": 200, "resp_bytes": 512, "tls": "TLSv1.3", "ts": "2026-12-08T14:22:07Z"}
+{"host": "auth.acme.com", "decrypted": false, "pin_error": true, "ts": "2026-12-08T14:22:08Z"}
+`
+	events, err := ReadFlowLog(strings.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 3 {
+		t.Fatalf("got %d events: %+v", len(events), events)
+	}
+	src := FlowLogSource{Events: events}
+	sig, err := src.Observe(context.Background(), "api.acme.com", 20*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sig.S1Decrypt || !sig.S2NoPinErr {
+		t.Fatalf("got %+v", sig)
+	}
+}
+
 func TestFlowLogSourceFoldsEventsPerHost(t *testing.T) {
 	src := FlowLogSource{Events: []FlowEvent{
 		{Host: "api.acme.com", Decrypted: true, Progress: true},

@@ -62,6 +62,26 @@ func TestSampleEventIsFencedEvenWithHostileContent(t *testing.T) {
 	}
 }
 
+// TestFlowEventIsFenced is the §2 "flow vs sample" rule: flow metadata
+// carries no body but still comes from target traffic, so it must stay
+// origin=target/trust=untrusted exactly like sample.
+func TestFlowEventIsFenced(t *testing.T) {
+	ev := NewFlowEvent("r1", "acme-banking-2026", FlowMeta{
+		Host: "api.acme.com", Method: "POST", Path: "/login", Status: 200,
+		ReqBytes: 180, RespBytes: 512, TLS: "1.3", Decrypted: true,
+		EvidenceRef: "evidence/r7-api.pcap#12",
+	})
+	if ev.Type != "flow" {
+		t.Fatalf("want type flow, got %q", ev.Type)
+	}
+	if ev.Fields["origin"] != "target" || ev.Fields["trust"] != "untrusted" {
+		t.Fatalf("flow must be fenced same as sample: %+v", ev.Fields)
+	}
+	if ev.Fields["host"] != "api.acme.com" || ev.Fields["decrypted"] != true {
+		t.Fatalf("got %+v", ev.Fields)
+	}
+}
+
 func TestHintOnlyReturnsCuratedText(t *testing.T) {
 	if h := Hint("unpin.pin_active"); h == "" {
 		t.Fatal("known code should return curated text")

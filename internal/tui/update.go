@@ -67,9 +67,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.showHelp = !m.showHelp
 		return m, nil
 	case key.Matches(msg, Keys.Tab):
-		if m.activeTab == tabLog {
+		switch m.activeTab {
+		case tabLog:
 			m.activeTab = tabFindings
-		} else {
+		case tabFindings:
+			m.activeTab = tabTraffic
+		default:
 			m.activeTab = tabLog
 		}
 		m.selected = 0
@@ -93,10 +96,27 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) activeListLen() int {
-	if m.activeTab == tabFindings {
+	switch m.activeTab {
+	case tabFindings:
 		return len(m.findings)
+	case tabTraffic:
+		return len(m.trafficLines())
+	default:
+		return len(m.logLines)
 	}
-	return len(m.logLines)
+}
+
+// trafficLines filters the already-loaded log lines down to `flow` events
+// (CONTRACTS §2) — no separate load Cmd needed, TailAuditLog already parses
+// every event type.
+func (m Model) trafficLines() []LogLine {
+	var out []LogLine
+	for _, l := range m.logLines {
+		if l.Type == "flow" {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 func clamp(v, lo, hi int) int {

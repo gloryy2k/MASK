@@ -35,7 +35,7 @@ func newRunCmd() *cobra.Command {
 	cmd.Flags().StringVar(&o.mode, "mode", "auto", "auto (leo thang) hoac id mode cu the cho moi module")
 	cmd.Flags().StringVar(&o.fridaBin, "frida-bin", "frida", "duong dan frida CLI (venv/frida-tools)")
 	cmd.Flags().StringVar(&o.modulesDir, "modules-dir", "modules", "thu muc chua modules/<module>/module.yaml")
-	cmd.Flags().StringVar(&o.flowLog, "flow-log", "", "file JSON-lines bang chung flow (rong = bo qua tls-probe, verify=unknown)")
+	cmd.Flags().StringVar(&o.flowLog, "flow-log", "", "file JSON-lines bang chung flow - ghi boi 'mitmdump -s tools/mitmproxy/flow_addon.py --set flow_log=<path>' (rong = bo qua tls-probe, verify=unknown)")
 	cmd.Flags().StringSliceVar(&o.targetHosts, "target-hosts", nil, "host dich de tls-probe quan sat (lay tu 'mask scan')")
 	cmd.Flags().IntVar(&o.windowSec, "window-sec", 20, "thoi gian cho nguoi van hanh bam luong app (CONTRACTS Muc 7)")
 	cmd.Flags().BoolVar(&o.approve, "approve", false, "duyet truoc hanh dong gated cho lan chay nay")

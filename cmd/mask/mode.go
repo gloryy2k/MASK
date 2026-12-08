@@ -12,6 +12,7 @@ import (
 
 	"github.com/glory/mask/internal/core"
 	"github.com/glory/mask/internal/device"
+	"github.com/glory/mask/internal/safety"
 	"github.com/glory/mask/internal/verify"
 )
 
@@ -38,7 +39,7 @@ func newModeCmd() *cobra.Command {
 	cmd.Flags().StringVar(&o.mode, "mode", "auto", "auto (leo thang) hoac id mode cu the (ep rung, bo qua ladder)")
 	cmd.Flags().StringVar(&o.fridaBin, "frida-bin", "frida", "duong dan frida CLI (venv/frida-tools)")
 	cmd.Flags().StringVar(&o.modulesDir, "modules-dir", "modules", "thu muc chua modules/<module>/module.yaml")
-	cmd.Flags().StringVar(&o.flowLog, "flow-log", "", "file JSON-lines bang chung flow (rong = bo qua tls-probe, verify=unknown)")
+	cmd.Flags().StringVar(&o.flowLog, "flow-log", "", "file JSON-lines bang chung flow - ghi boi 'mitmdump -s tools/mitmproxy/flow_addon.py --set flow_log=<path>' (rong = bo qua tls-probe, verify=unknown)")
 	cmd.Flags().StringSliceVar(&o.targetHosts, "target-hosts", nil, "host dich de tls-probe quan sat (lay tu 'mask scan')")
 	cmd.Flags().IntVar(&o.windowSec, "window-sec", 20, "thoi gian cho nguoi van hanh bam luong app (CONTRACTS Muc 7)")
 	cmd.Flags().BoolVar(&o.approve, "approve", false, "duyet truoc hanh dong gated (vd device.module_cfg) cho lan chay nay")
@@ -82,8 +83,10 @@ func resolvePID(ctx context.Context, ex device.Executor, serial, pkg string) (in
 // observeFromFlowLog reads --flow-log once and folds it into per-host
 // signals for every --target-hosts entry (CONTRACTS §7 input). A missing
 // --flow-log is not an error — v0.1's tls-probe is "driven_by: human" and
-// not auto-wired to a live proxy yet, so verify just stays "unknown".
-func observeFromFlowLog(path string, hosts []string, window time.Duration) ([]verify.HostObservation, error) {
+// not auto-wired to a live proxy yet, so verify just stays "unknown". Every
+// raw event is also republished as a fenced `flow` event (CONTRACTS §2) so
+// the TUI's Traffic tab and `run.data.flows` see it, not just tls-probe.
+func observeFromFlowLog(bus *core.Bus, runID, project, path string, hosts []string, window time.Duration) ([]verify.HostObservation, error) {
 	if path == "" {
 		return nil, fmt.Errorf("mode: --flow-log rong, bo qua tls-probe")
 	}
@@ -95,6 +98,13 @@ func observeFromFlowLog(path string, hosts []string, window time.Duration) ([]ve
 	events, err := verify.ReadFlowLog(f)
 	if err != nil {
 		return nil, err
+	}
+	for _, e := range events {
+		bus.Publish(safety.NewFlowEvent(runID, project, safety.FlowMeta{
+			Host: e.Host, Method: e.Method, Path: e.Path, Status: e.Status,
+			ReqBytes: e.ReqBytes, RespBytes: e.RespBytes, TLS: e.TLS,
+			Decrypted: e.Decrypted, EvidenceRef: e.EvidenceRef,
+		}))
 	}
 	src := verify.FlowLogSource{Events: events}
 	obs := make([]verify.HostObservation, 0, len(hosts))

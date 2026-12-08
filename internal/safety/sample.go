@@ -45,3 +45,30 @@ func NewSampleEvent(runID, project, kind, host string, raw []byte) core.Event {
 		},
 	}
 }
+
+// FlowMeta is one observed request's metadata (CONTRACTS §2 `flow` event) —
+// never the body (that's `sample`'s job, always redacted).
+type FlowMeta struct {
+	Host, Method, Path  string
+	Status              int
+	ReqBytes, RespBytes int
+	TLS                 string
+	Decrypted           bool
+	EvidenceRef         string
+}
+
+// NewFlowEvent builds a fenced `flow` event (CONTRACTS §2): "origin":
+// "target", "trust":"untrusted" same as `sample`, because the host/path
+// came from target traffic too — even though it carries no body, it stays
+// in the same fence (never into error.hint/agent.intent/the command channel).
+func NewFlowEvent(runID, project string, m FlowMeta) core.Event {
+	return core.Event{
+		RunID: runID, Project: project, Type: "flow",
+		Fields: map[string]any{
+			"origin": "target", "trust": "untrusted",
+			"host": m.Host, "method": m.Method, "path": m.Path, "status": m.Status,
+			"req_bytes": m.ReqBytes, "resp_bytes": m.RespBytes, "tls": m.TLS,
+			"decrypted": m.Decrypted, "evidence_ref": m.EvidenceRef,
+		},
+	}
+}

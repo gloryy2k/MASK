@@ -57,6 +57,34 @@ func TestViewHelpOverlayToggles(t *testing.T) {
 	}
 }
 
+func TestRenderTrafficShowsFlowEvents(t *testing.T) {
+	m := New(device.RealExecutor{}, "t1", &core.ProjectConfig{}, "/tmp/proj", nil)
+	m.width, m.height = 100, 30
+	m.activeTab = tabTraffic
+	m.logLines = []LogLine{
+		{Type: "step", Raw: map[string]any{"name": "probe"}}, // non-flow, must be filtered out
+		{Type: "flow", TS: "2026-12-08T14:22:07Z", Raw: map[string]any{
+			"host": "api.acme.com", "method": "POST", "path": "/login", "status": float64(200), "decrypted": true,
+		}},
+	}
+	out := m.renderTraffic(80)
+	if !strings.Contains(out, "api.acme.com") || !strings.Contains(out, "decrypted") {
+		t.Fatalf("want the flow event rendered, got:\n%s", out)
+	}
+	if strings.Contains(out, "probe") {
+		t.Fatalf("non-flow log lines must not leak into Traffic:\n%s", out)
+	}
+}
+
+func TestRenderTrafficEmptyShowsGuidance(t *testing.T) {
+	m := New(device.RealExecutor{}, "t1", &core.ProjectConfig{}, "/tmp/proj", nil)
+	m.width, m.height = 100, 30
+	out := m.renderTraffic(80)
+	if !strings.Contains(out, "mask run") {
+		t.Fatalf("empty Traffic should point at how to get flows, got:\n%s", out)
+	}
+}
+
 func TestViewQuittingIsBlank(t *testing.T) {
 	m := New(device.RealExecutor{}, "t1", nil, "", nil)
 	m.width, m.height = 100, 30
