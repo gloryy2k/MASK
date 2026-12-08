@@ -25,5 +25,6 @@ func newRootCmd() *cobra.Command {
 
 	root.AddCommand(newInitCmd())
 	root.AddCommand(newDoctorCmd())
+	root.AddCommand(newDevicesCmd())
 	return root
 }
