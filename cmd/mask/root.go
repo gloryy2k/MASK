@@ -28,5 +28,6 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newDevicesCmd())
 	root.AddCommand(newSetupCmd())
 	root.AddCommand(newTeardownCmd())
+	root.AddCommand(newScanCmd())
 	return root
 }
