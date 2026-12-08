@@ -40,6 +40,11 @@ func AssetName(version, abi string) (string, error) {
 // exact port via adb — never exposes the daemon to the network. These are
 // plain (non-gated) infra steps: CONTRACTS §9 setup only routes the cert step
 // through the gate, not frida-server bring-up.
+// No "su -c" wrapper on the run/kill steps below: v0.1 targets emulator
+// x86_64 userdebug/eng AVD images, rooted via `adb root` (CONTRACTS/PLAN
+// "nhánh đơn giản") — the shell is already root and these images ship no
+// `su` binary at all (confirmed on real AVD during the W0 spike). Magisk-style
+// `su` is only needed on real rooted devices, a v0.1 follow-on.
 func Plan(serial, localPath string, port int) []core.StepFunc {
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	return []core.StepFunc{
@@ -53,7 +58,11 @@ func Plan(serial, localPath string, port int) []core.StepFunc {
 		},
 		func() core.PlanStep {
 			return core.PlanStep{Desc: "run frida-server bound to 127.0.0.1",
-				Argv: []string{"adb", "-s", serial, "shell", "su", "-c", RemotePath + " -l " + addr + " &"}}
+				// shortcut: ">/dev/null 2>&1" is required, not cosmetic — without
+				// it frida-server inherits the adb shell's stdout pipe and the
+				// local `adb shell ... &` call hangs forever even though the
+				// remote process backgrounds fine (confirmed on real device, W0).
+				Argv: []string{"adb", "-s", serial, "shell", RemotePath, "-l", addr, ">/dev/null", "2>&1", "&"}}
 		},
 		func() core.PlanStep {
 			return core.PlanStep{Desc: "adb forward local port",
@@ -68,7 +77,7 @@ func TeardownPlan(serial string, port int) []core.StepFunc {
 	return []core.StepFunc{
 		func() core.PlanStep {
 			return core.PlanStep{Desc: "kill frida-server",
-				Argv: []string{"adb", "-s", serial, "shell", "su", "-c", "pkill -f " + RemotePath}}
+				Argv: []string{"adb", "-s", serial, "shell", "pkill", "-f", RemotePath}}
 		},
 		func() core.PlanStep {
 			return core.PlanStep{Desc: "remove adb forward",

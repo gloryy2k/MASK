@@ -78,13 +78,7 @@ func TestTeardownPlanKillsExactRemotePath(t *testing.T) {
 		t.Fatalf("want 2 calls, got %d", len(fake.Calls))
 	}
 	killArgv := fake.Calls[0]
-	found := false
-	for _, a := range killArgv {
-		if a == "pkill -f "+RemotePath {
-			found = true
-		}
-	}
-	if !found {
+	if len(killArgv) == 0 || killArgv[len(killArgv)-1] != RemotePath {
 		t.Fatalf("kill step must target the exact RemotePath, got %v", killArgv)
 	}
 }

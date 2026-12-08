@@ -54,6 +54,18 @@ func resolveFridaPort(requested int) int {
 	return 41000 + int(time.Now().Unix()%5000)
 }
 
+// ensureRootStep restarts adbd as root (no-op if already root). Needed
+// before every remount/push/shell step below: v0.1 emulator images are
+// userdebug/eng with no `su` binary at all (found during the W0 spike) —
+// `adb root` is how the shell itself becomes root. Not gated: it only
+// affects the adb<->adbd link, not the device's own state.
+func ensureRootStep(serial string) core.StepFunc {
+	return func() core.PlanStep {
+		return core.PlanStep{Desc: "dam bao adbd chay quyen root (adb root)",
+			Argv: []string{"adb", "-s", serial, "root"}}
+	}
+}
+
 func proxyPlanStep(serial, desc, value string) core.StepFunc {
 	return func() core.PlanStep {
 		return core.PlanStep{Desc: desc, Capability: "device.wide.proxy", Gated: true,
@@ -65,6 +77,7 @@ func proxyPlanStep(serial, desc, value string) core.StepFunc {
 // BOTH --plan preview and real execution (CONTRACTS §10 invariant 1).
 func setupSteps(serial string, o setupOpts, hash string, port int) []core.StepFunc {
 	var steps []core.StepFunc
+	steps = append(steps, ensureRootStep(serial))
 	if o.fridaBinPath != "" {
 		steps = append(steps, binmgr.Plan(serial, o.fridaBinPath, port)...)
 	}
@@ -130,7 +143,7 @@ func runSetup(ex device.Executor, o setupOpts) error {
 		Fields: map[string]any{"action": "setup", "target": serial}})
 
 	data := map[string]any{}
-	n, total := 0, 4
+	n, total := 0, 5
 	step := func(name, status string) {
 		n++
 		bus.Publish(core.Event{RunID: runID, Project: flagProject, Actor: core.ActorHuman, Type: "step",
@@ -150,7 +163,14 @@ func runSetup(ex device.Executor, o setupOpts) error {
 		}, core.ExitUnsupport)
 	}
 
-	// Step 2: frida-server (not gated — CONTRACTS §9 setup only gates cert/proxy).
+	// Step 2: adb root (not gated — restarts adbd locally, no device-state
+	// change; required before remount/push below on userdebug AVD images,
+	// which ship no `su` binary at all, per the W0 spike finding).
+	step("adb root", "running")
+	_, _, rootErr := ex.Exec(ctx, []string{"adb", "-s", serial, "root"})
+	step("adb root", statusOf(rootErr == nil))
+
+	// Step 3: frida-server (not gated — CONTRACTS §9 setup only gates cert/proxy).
 	step("frida-server", "running")
 	fridaInfo := map[string]any{"version": o.fridaVersion, "abi": cap.ABI.Value, "running": false}
 	fridaOK := false
@@ -173,7 +193,7 @@ func runSetup(ex device.Executor, o setupOpts) error {
 	data["frida"] = fridaInfo
 	step("frida-server", statusOf(fridaOK))
 
-	// Step 3: cert install (GATED, device-wide — one approval per step, no batch).
+	// Step 4: cert install (GATED, device-wide — one approval per step, no batch).
 	step("install system CA", "running")
 	certInfo := map[string]any{"installed": false, "method": "remount", "verified": false}
 	hash, hashErr := certutil.SubjectHashOld(ctx, o.caCertPath)
@@ -217,7 +237,7 @@ func runSetup(ex device.Executor, o setupOpts) error {
 	proj.LastSetup.CertHash = hash
 	proj.LastSetup.CertRemotePath = remote
 
-	// Step 4: proxy (GATED, device-wide).
+	// Step 5: proxy (GATED, device-wide).
 	step("proxy", "running")
 	proxyInfo := map[string]any{"addr": o.proxyAddr, "on": false}
 	if o.proxyAddr == "" {

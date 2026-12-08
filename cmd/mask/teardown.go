@@ -67,7 +67,14 @@ func runTeardown(ex device.Executor, o teardownOpts) error {
 	reverted := []string{}
 	fridaKilled := false
 
-	bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 1, "n": 3, "name": "kill frida-server", "status": "running"}})
+	// adb root first (not gated): userdebug AVD images ship no `su` binary at
+	// all (W0 finding) — `pkill`/`rm`/`remount` below need the adb shell itself
+	// to already be root.
+	bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 1, "n": 4, "name": "adb root", "status": "running"}})
+	_, _, rootErr := ex.Exec(ctx, []string{"adb", "-s", serial, "root"})
+	bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 1, "n": 4, "name": "adb root", "status": statusOf(rootErr == nil)}})
+
+	bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 2, "n": 4, "name": "kill frida-server", "status": "running"}})
 	if proj.LastSetup.FridaPort != 0 {
 		_, runErr := core.RunHarness(ctx, "teardown", false, func(s core.PlanStep) error {
 			_, _, e := ex.Exec(ctx, s.Argv)
@@ -75,12 +82,12 @@ func runTeardown(ex device.Executor, o teardownOpts) error {
 		}, binmgr.TeardownPlan(serial, proj.LastSetup.FridaPort)...)
 		fridaKilled = runErr == nil
 	}
-	bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 1, "n": 3, "name": "kill frida-server", "status": statusOf(fridaKilled)}})
+	bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 2, "n": 4, "name": "kill frida-server", "status": statusOf(fridaKilled)}})
 
-	bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 2, "n": 3, "name": "revert cert", "status": "running"}})
+	bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 3, "n": 4, "name": "revert cert", "status": "running"}})
 	if o.revertCert {
 		if proj.LastSetup.CertHash == "" {
-			bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 2, "n": 3, "name": "revert cert", "status": "skipped"}})
+			bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 3, "n": 4, "name": "revert cert", "status": "skipped"}})
 		} else {
 			err := runGatedSteps(ctx, gate, core.ActorHuman, target, "go system CA",
 				certinstall.RevertPlan(serial, proj.LastSetup.CertHash), func(s core.PlanStep) error {
@@ -98,13 +105,13 @@ func runTeardown(ex device.Executor, o teardownOpts) error {
 			}
 			reverted = append(reverted, "cert")
 			proj.LastSetup.CertHash, proj.LastSetup.CertRemotePath = "", ""
-			bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 2, "n": 3, "name": "revert cert", "status": "ok"}})
+			bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 3, "n": 4, "name": "revert cert", "status": "ok"}})
 		}
 	} else {
-		bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 2, "n": 3, "name": "revert cert", "status": "skipped"}})
+		bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 3, "n": 4, "name": "revert cert", "status": "skipped"}})
 	}
 
-	bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 3, "n": 3, "name": "revert proxy", "status": "running"}})
+	bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 4, "n": 4, "name": "revert proxy", "status": "running"}})
 	if o.revertProxy && proj.LastSetup.ProxyAddr != "" {
 		err := gate.Execute(ctx, core.GatedAction{
 			Capabilities: []string{"device.wide.proxy"}, Target: target, Title: "tat global proxy",
@@ -125,9 +132,9 @@ func runTeardown(ex device.Executor, o teardownOpts) error {
 		}
 		reverted = append(reverted, "proxy")
 		proj.LastSetup.ProxyAddr = ""
-		bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 3, "n": 3, "name": "revert proxy", "status": "ok"}})
+		bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 4, "n": 4, "name": "revert proxy", "status": "ok"}})
 	} else {
-		bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 3, "n": 3, "name": "revert proxy", "status": "skipped"}})
+		bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 4, "n": 4, "name": "revert proxy", "status": "skipped"}})
 	}
 
 	_ = proj.Save(dir)
