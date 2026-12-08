@@ -12,6 +12,7 @@ import (
 	"github.com/glory/mask/internal/certutil"
 	"github.com/glory/mask/internal/core"
 	"github.com/glory/mask/internal/device"
+	"github.com/glory/mask/internal/safety"
 )
 
 type setupOpts struct {
@@ -145,7 +146,7 @@ func runSetup(ex device.Executor, o setupOpts) error {
 		return finishSetup(bus, runID, target, data, started, &core.Error{
 			Code: "setup.real_device_unsupported", Where: "setup",
 			Msg:  "cai cert tren may thuc (module/bind-mount) chua ho tro o v0.1",
-			Hint: "v0.1 chi ho tro emulator x86_64 (remount); may thuc rooted la follow-on (CLAUDE.md)",
+			Hint: safety.Hint("setup.real_device_unsupported"),
 		}, core.ExitUnsupport)
 	}
 

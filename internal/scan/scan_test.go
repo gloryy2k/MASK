@@ -103,6 +103,10 @@ func TestRunFullPipelineJavaApp(t *testing.T) {
 	if !foundNSCDomain {
 		t.Fatalf("endpoints should also include NSC domain cdn.acme.io: %v", result.Endpoints)
 	}
+
+	if len(result.Findings) != 1 || result.Findings[0].MastgTest != "MASTG-TEST-0242" || result.Findings[0].Status != "fail" {
+		t.Fatalf("NSC with no pin-set should fail MASTG-TEST-0242: %+v", result.Findings)
+	}
 }
 
 func TestRunDetectsFlutterByNativeLib(t *testing.T) {

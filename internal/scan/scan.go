@@ -3,22 +3,19 @@ package scan
 import (
 	"fmt"
 	"sort"
+
+	"github.com/glory/mask/internal/mastg"
 )
 
 // Result is `mask scan`'s full data shape (CONTRACTS §9).
-//
-// Findings is left empty here on purpose: real Finding objects need the
-// MASTG v2 map (internal/mastg) and the shared Finding type, both W7
-// deliverables (CONTRACTS §10 week table puts "Mục 8 finding+report" at W7).
-// Populating a half-shaped Finding now would just be redone there.
 type Result struct {
-	Apk        ApkInfo      `json:"apk"`
-	Manifest   ManifestInfo `json:"manifest"`
-	Endpoints  []string     `json:"endpoints"`
-	Framework  Framework    `json:"framework"`
-	NativeLibs []string     `json:"native_libs"`
-	Hardening  Hardening    `json:"hardening"`
-	Findings   []any        `json:"findings"`
+	Apk        ApkInfo         `json:"apk"`
+	Manifest   ManifestInfo    `json:"manifest"`
+	Endpoints  []string        `json:"endpoints"`
+	Framework  Framework       `json:"framework"`
+	NativeLibs []string        `json:"native_libs"`
+	Hardening  Hardening       `json:"hardening"`
+	Findings   []mastg.Finding `json:"findings"`
 }
 
 // Run performs the whole static-triage pipeline (CONTRACTS §9 scan) on
@@ -56,7 +53,7 @@ func Run(set ApkSet) (Result, error) {
 		Framework:  DetectFramework(md.nativeLibs, md.assetPaths),
 		NativeLibs: dedupe(md.nativeLibs),
 		Hardening:  DetectHardening(md.dex),
-		Findings:   []any{},
+		Findings:   staticFindings(manifest),
 	}, nil
 }
 

@@ -106,6 +106,11 @@ func runScan(ex device.Executor, pkg string) error {
 	if err != nil {
 		return emit("scan", nil, nil, &core.Error{Code: "scan.parse_failed", Msg: err.Error(), Where: "scan"}, core.ExitGeneral)
 	}
+	if len(result.Findings) > 0 {
+		if err := core.AppendFindings(dir, result.Findings); err != nil {
+			return emit("scan", nil, nil, &core.Error{Code: "scan.findings_save_failed", Msg: err.Error(), Where: "scan"}, core.ExitGeneral)
+		}
+	}
 
 	code := core.ExitOK
 	if result.Framework.Coverage == "unsupported" {
