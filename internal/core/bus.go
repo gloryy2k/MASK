@@ -33,6 +33,21 @@ func (b *Bus) Subscribe() <-chan Event {
 	return ch
 }
 
+// Unsubscribe removes a channel returned by Subscribe. Needed by short-lived
+// subscribers (e.g. a daemon correlating one submitted action's own
+// approval.requested event) so they don't accumulate on the Bus forever -
+// TUI/audit subscribe once for the process's life and never need this.
+func (b *Bus) Unsubscribe(ch <-chan Event) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for i, s := range b.subs {
+		if s == ch {
+			b.subs = append(b.subs[:i], b.subs[i+1:]...)
+			return
+		}
+	}
+}
+
 // Publish assigns seq/ts if unset, writes the audit NDJSON line, and fans out
 // to subscribers. This is the only path that mutates bus state (single-writer).
 func (b *Bus) Publish(ev Event) Event {

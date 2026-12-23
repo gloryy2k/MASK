@@ -3,7 +3,6 @@ package core
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -21,10 +20,13 @@ type Lock struct {
 	path string
 }
 
-// AcquireLock creates <dir>/.lock holding the caller's PID, or reclaims it
-// if the previous owner process is no longer running.
-func AcquireLock(dir string) (*Lock, error) {
-	path := filepath.Join(dir, ".lock")
+// AcquireLock creates the file at path holding the caller's PID, or
+// reclaims it if the previous owner process is no longer running. Two
+// different paths are independent locks even in the same project dir - e.g.
+// ProjectConfig.Save's short per-write lock vs. `mask serve`'s separate
+// lock held for its whole process life (so the daemon can still Save()
+// without self-deadlocking on its own lock).
+func AcquireLock(path string) (*Lock, error) {
 	if err := createLockFile(path); err != nil {
 		if !os.IsExist(err) {
 			return nil, err

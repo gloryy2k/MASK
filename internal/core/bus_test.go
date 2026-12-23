@@ -45,3 +45,20 @@ func TestBusSubscribeReceivesEvents(t *testing.T) {
 		t.Fatal("subscriber did not receive published event")
 	}
 }
+
+func TestBusUnsubscribeStopsDelivery(t *testing.T) {
+	bus := NewBus(io.Discard)
+	ch := bus.Subscribe()
+	bus.Unsubscribe(ch)
+	bus.Publish(Event{Type: "progress"})
+	select {
+	case ev, ok := <-ch:
+		if ok {
+			t.Fatalf("unsubscribed channel should not receive events, got %+v", ev)
+		}
+	default:
+	}
+	if len(bus.subs) != 0 {
+		t.Fatalf("want subs slice empty after unsubscribe, got %d", len(bus.subs))
+	}
+}

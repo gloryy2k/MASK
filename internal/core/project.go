@@ -116,7 +116,7 @@ func (p *ProjectConfig) Save(dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	lock, err := AcquireLock(dir)
+	lock, err := AcquireLock(filepath.Join(dir, ".lock"))
 	if err != nil {
 		return err
 	}

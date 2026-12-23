@@ -9,31 +9,49 @@ import (
 
 func TestAcquireLockThenSecondAcquireFails(t *testing.T) {
 	dir := t.TempDir()
-	l1, err := AcquireLock(dir)
+	l1, err := AcquireLock(filepath.Join(dir, ".lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer l1.Release()
 
-	if _, err := AcquireLock(dir); err != ErrLocked {
+	if _, err := AcquireLock(filepath.Join(dir, ".lock")); err != ErrLocked {
 		t.Fatalf("want ErrLocked while first lock is held, got %v", err)
 	}
 }
 
 func TestReleaseThenReacquireSucceeds(t *testing.T) {
 	dir := t.TempDir()
-	l1, err := AcquireLock(dir)
+	l1, err := AcquireLock(filepath.Join(dir, ".lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := l1.Release(); err != nil {
 		t.Fatal(err)
 	}
-	l2, err := AcquireLock(dir)
+	l2, err := AcquireLock(filepath.Join(dir, ".lock"))
 	if err != nil {
 		t.Fatalf("want to reacquire after release, got %v", err)
 	}
 	l2.Release()
+}
+
+// TestDifferentPathsAreIndependentLocks: `mask serve`'s whole-lifetime lock
+// and ProjectConfig.Save's short per-write lock must be able to coexist in
+// the same project dir without the daemon self-deadlocking on its own Save.
+func TestDifferentPathsAreIndependentLocks(t *testing.T) {
+	dir := t.TempDir()
+	serveLock, err := AcquireLock(filepath.Join(dir, "serve.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer serveLock.Release()
+
+	saveLock, err := AcquireLock(filepath.Join(dir, ".lock"))
+	if err != nil {
+		t.Fatalf("a different lock path must not be blocked by serve.lock, got %v", err)
+	}
+	saveLock.Release()
 }
 
 // TestStaleLockFromDeadPIDIsReclaimed: a lock file left behind by a process
@@ -45,7 +63,7 @@ func TestStaleLockFromDeadPIDIsReclaimed(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".lock"), []byte(strconv.Itoa(deadPID)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	l, err := AcquireLock(dir)
+	l, err := AcquireLock(filepath.Join(dir, ".lock"))
 	if err != nil {
 		t.Fatalf("want stale lock reclaimed, got %v", err)
 	}
