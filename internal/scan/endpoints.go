@@ -3,28 +3,37 @@ package scan
 import (
 	"regexp"
 	"sort"
+
+	"github.com/glory/mask/internal/dex"
 )
 
-// shortcut: hostnames are found by regex over raw dex bytes (URL literals
-// are stored mostly as plain ASCII in the dex string pool), not by parsing
-// the dex string pool properly. Misses hosts built by string concatenation
-// at runtime; can't false-positive on garbage bytes because it requires a
-// literal "http(s)://" scheme prefix. Upgrade to dex string-pool parsing if
-// an app's endpoints aren't literal.
+// urlHostRe pulls the host out of one dex string pool entry that's a literal
+// http(s):// URL (CONTRACTS §9 scan.endpoints).
 var urlHostRe = regexp.MustCompile(`https?://([a-zA-Z0-9][a-zA-Z0-9.-]*\.[a-zA-Z]{2,})`)
 
 // ExtractEndpointsFromDex finds candidate backend hosts referenced as literal
-// http(s):// URLs in raw dex bytes (CONTRACTS §9 scan.endpoints — the input
-// tls-probe host-scopes against).
-func ExtractEndpointsFromDex(dex []byte) []string {
-	matches := urlHostRe.FindAllSubmatch(dex, -1)
+// http(s):// URLs in each dex file's real string pool (internal/dex) — not a
+// substring grep over raw bytes, which could match a scheme prefix that
+// happens to span two unrelated instructions. A dex file that fails to parse
+// (corrupt, or not actually a dex despite the name) is skipped rather than
+// failing the whole scan — multidex apps ship several of these and a
+// malformed classesN.dex shouldn't block analysis of the rest.
+func ExtractEndpointsFromDex(dexFiles [][]byte) []string {
 	seen := map[string]bool{}
 	var hosts []string
-	for _, m := range matches {
-		h := string(m[1])
-		if !seen[h] {
-			seen[h] = true
-			hosts = append(hosts, h)
+	for _, data := range dexFiles {
+		strs, err := dex.Strings(data)
+		if err != nil {
+			continue
+		}
+		for _, s := range strs {
+			for _, m := range urlHostRe.FindAllStringSubmatch(s, -1) {
+				h := m[1]
+				if !seen[h] {
+					seen[h] = true
+					hosts = append(hosts, h)
+				}
+			}
 		}
 	}
 	sort.Strings(hosts)

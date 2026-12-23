@@ -56,7 +56,11 @@ func buildFakeApk(t *testing.T, path string, manifest, nsc []byte, libs []string
 func TestRunFullPipelineJavaApp(t *testing.T) {
 	manifest := fixture(t, "sample_AndroidManifest.xml")
 	nsc := fixture(t, "sample_network_security_config.xml")
-	dex := []byte("junk...https://api.acme.com/login...more junk...com/google/android/play/core/integrity...end")
+	// A real dex file (javac + d8, Android build-tools 36.1.0) declaring
+	// https://api.acme.com/login, a RASP marker (com/promon/Shield) and a
+	// Play Integrity marker as actual string constants — internal/dex now
+	// parses the real string pool, so a byte-soup fake no longer parses.
+	dex := fixture(t, "sample_classes.dex")
 
 	dir := t.TempDir()
 	base := filepath.Join(dir, "base.apk")

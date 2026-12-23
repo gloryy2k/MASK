@@ -49,10 +49,10 @@ func Run(set ApkSet) (Result, error) {
 	return Result{
 		Apk:        apk,
 		Manifest:   manifest,
-		Endpoints:  MergeEndpoints(ExtractEndpointsFromDex(md.dex), nscDomains),
+		Endpoints:  MergeEndpoints(ExtractEndpointsFromDex(md.dexFiles), nscDomains),
 		Framework:  DetectFramework(md.nativeLibs, md.assetPaths),
 		NativeLibs: dedupe(md.nativeLibs),
-		Hardening:  DetectHardening(md.dex),
+		Hardening:  DetectHardening(md.dexFiles),
 		Findings:   staticFindings(manifest),
 	}, nil
 }

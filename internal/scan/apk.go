@@ -33,7 +33,11 @@ type manifestData struct {
 	nativeLibs   []string
 	assetPaths   []string
 	xmlResources [][]byte
-	dex          []byte
+	// dexFiles holds each classes*.dex SEPARATELY — a multidex app's
+	// classes2.dex etc. are each their own valid dex file with their own
+	// header/offsets; concatenating their raw bytes would not parse as one
+	// bigger dex (internal/dex.Strings is called once per entry).
+	dexFiles [][]byte
 }
 
 // Load reads every split's zip directory: hashes+sizes the apk set, and
@@ -95,7 +99,7 @@ func scanOneSplit(path string, isBase bool, md *manifestData) error {
 			if err != nil {
 				return err
 			}
-			md.dex = append(md.dex, b...)
+			md.dexFiles = append(md.dexFiles, b)
 		}
 	}
 	return nil
