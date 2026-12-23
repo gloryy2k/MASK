@@ -460,3 +460,70 @@ Exit 0 / 5 (verify `unknown`/hết rung) / 6 (hardened).
 | W8 | TUI (bố cục redesign trong kế hoạch) nối event bus + approval queue |
 
 **Defaults đã khoá** (từ kế hoạch): rt/atz standalone tích hợp sau; v0.1 chỉ Java/OkHttp; emulator x86\_64 trước (máy thật follow-on); scope self-attest + warning (gate + fencing vẫn cứng từ v0.1; allowlist cưỡng chế = điều kiện gate của v1.x trước khi bật agent).
+
+## 11. `mask serve` + MCP tool list (v1.x agent-driving)
+
+Điều kiện bắt buộc trước khi phần này được dùng thật: `project.yaml`'s `scope.mode: enforced` (Mục 3) — tức allowlist **cưỡng chế**, không chỉ self-attest. `Gate.Execute` kiểm scope cho **mọi** hành động (gated lẫn không gated) trước khi phân loại capability; ở `enforced` + ngoài scope, nó từ chối thẳng (`ErrDenied`, event `scope.violation{enforced:true}`) mà không tạo action.
+
+### 11.1 `mask serve` — daemon dài hạn, 1 project
+
+```
+mask serve --project <name>
+```
+
+Giữ sống **một** `Bus`/`Gate`/`Queue` cho suốt vòng đời process (khác mọi lệnh CLI khác, dựng Core riêng cho từng lần gọi rồi thoát) — đây là cái cả MCP server lẫn TUI Approvals view (Mục 11.4, chưa code) cùng nói chuyện. Tối đa **một** `mask serve` chạy mỗi project:
+
+- `serve.lock` (PID file, tách biệt với `.lock` ngắn hạn của `project.yaml`'s mỗi lần `Save`) giữ suốt vòng đời; instance thứ hai trên cùng project bị từ chối ngay khi khởi động. Lock cũ của process đã chết (crash, không qua `defer Release()`) được tự nhận lại (kiểm PID còn sống hay không).
+- In ra 1 dòng khởi động: địa chỉ MCP + token (Mục 11.2), rồi chờ `Ctrl+C`/`SIGTERM`.
+- Người duyệt approval hiện tại: terminal của chính `mask serve` — một goroutine subscribe `Bus`, in request (`actor`, `title`, `target`, `capabilities`, `argv`) và đọc `y/N` từ stdin, dùng lại đúng quy ước `cliApprover` của CLI. Chưa có TUI Approvals view (Mục 11.4) — đây KHÔNG phải giới hạn tạm thời sẽ vá sau trong v1.x hiện tại, chỉ là bề mặt UI khác cho cùng một `Approver`.
+- Approval không có người duyệt trong `DefaultApprovalTimeout` (15 phút) → tự động `timeout` (deny), giống Mục 6 bước 4 ("timeout → deny"), chỉ khác thời lượng (CLI y/N chờ vô hạn trên tty thật; agent không share terminal nên cần cửa sổ dài hơn).
+
+### 11.2 Transport: loopback + bearer token
+
+`mask serve` tự mở một HTTP endpoint MCP (streamable-HTTP) — **không phải** điều khiển từ máy khác qua mạng, chỉ agent cùng máy khác process (CLAUDE.md's quyết định v1.x). Tự security như frida-server (Mục 10):
+
+- bind `127.0.0.1` + port ngẫu nhiên (không cấu hình được) — không bao giờ mở ra mạng.
+- token ngẫu nhiên 32 byte (hex, 64 ký tự), sinh mới mỗi lần `mask serve` khởi động, in ra đúng 1 lần ở dòng khởi động. Mọi request thiếu header `Authorization: Bearer <token>` hoặc sai token bị từ chối `401` ở lớp HTTP — trước khi chạm tới MCP.
+- Không TLS (không cần cho loopback cùng máy); không có cơ chế auth nào khác ngoài token này.
+
+```
+mcp: http://127.0.0.1:52847/  (header: Authorization: Bearer 7a9c...e21f)
+```
+
+### 11.3 Danh sách MCP tool (1 tool = 1 lệnh CLI, Mục 9)
+
+Mọi tool chạy trên **project của chính `mask serve` đang phục vụ** (`d.Project`), KHÔNG nhận `--project`/`--device` như CLI — ngoại lệ duy nhất là `mask_init`, tool tạo project **mới**, độc lập với project `mask serve` đang chạy. Actor của mọi hành động agent gọi qua MCP là `"agent"` (Mục 2/6), không phải `"human"`.
+
+| tool | ↔ lệnh CLI | args chính | gated? |
+| --- | --- | --- | --- |
+| `mask_init` | `mask init` | `name, package, device` | không |
+| `mask_doctor` | `mask doctor` | *(không có)* | không |
+| `mask_devices` | `mask devices` | `device?` | không |
+| `mask_scan` | `mask scan` | `package` | không (nhưng vẫn qua gate để kiểm scope, Mục 3) |
+| `mask_setup` | `mask setup` | `ca_cert_path, proxy_addr?, frida_version?, frida_server_bin?, frida_port?` | **có** (cert/proxy) |
+| `mask_mode` | `mask mode` | `module, package, mode?, frida_bin?, modules_dir?, flow_log?, target_hosts?, window_sec?` | tùy capability của mode chọn |
+| `mask_run` | `mask run` | `package, profile?, mode?, frida_bin?, modules_dir?, flow_log?, target_hosts?, window_sec?` | tùy capability từng module |
+| `mask_report` | `mask report` | `package, format?` | không |
+| `mask_teardown` | `mask teardown` | `revert_cert?, revert_proxy?` | **có**, nếu revert cert/proxy đã cài |
+| `mask_check_approval` | *(không có — chỉ MCP)* | `approval_id` | không |
+
+Mọi field `?` có default giống flag CLI tương ứng (`mode: "auto"`, `frida_bin: "frida"`, `modules_dir: "modules"`, `window_sec: 20`, `profile: "default-dynamic"`, `format: "md"`) khi agent bỏ qua, vì MCP arg không đi qua cobra nên không tự có default.
+
+**Kết quả của tool không gated:** đúng envelope của Mục 1 (`schema_version, command, run_id, ok, data, warnings, error`) — y hệt `--json` của lệnh CLI tương ứng.
+
+**Kết quả của tool gated** (`mask_setup`, `mask_mode`, `mask_run`, `mask_teardown`) — một trong hai dạng, tool KHÔNG BAO GIỜ block chờ người duyệt (Mục 6's "Agent qua MCP"):
+
+```json
+// còn đang chờ duyệt — approval_id dùng để poll mask_check_approval
+{ "status": "pending_approval", "approval_id": "ap3" }
+// đã có kết quả (chạy xong, bị deny, hoặc lỗi) — envelope y hệt Mục 1
+{ "status": "ok", "envelope": { "schema_version":"0.1", "command":"setup", "ok":true, "data":{...} } }
+```
+
+**`mask_check_approval { approval_id }`** → `{ "status": "pending" | "allow" | "deny" | "timeout" | "unknown" }`. `"unknown"` nghĩa là daemon này chưa từng thấy `approval_id` đó (sai id, hoặc hỏi nhầm daemon khác).
+
+**Giới hạn biết trước, không phải bug (`shortcut` trong code — `Daemon.SubmitFunc`'s doc comment):** một lệnh nhiều bước gated liên tiếp (vd `mask setup` với cả cert *và* proxy đều cần duyệt) chỉ lộ `approval_id` của bước gated **đầu tiên** cho mỗi lần gọi tool. Nếu bước đó được duyệt/từ chối xong mà lệnh còn bước gated tiếp theo, agent hiện chưa có cách biết — gọi lại tool sẽ **chạy lại từ đầu** (làm lại các bước đã xong). Chấp nhận được với số bước gated hiện tại (setup: tối đa 2, nối tiếp nhau); nâng cấp (làm `fn` resumable theo từng bước) trước khi thêm lệnh có >2 bước gated nối tiếp vào danh sách này.
+
+### 11.4 Chưa làm (named gap)
+
+TUI Approvals view (người xem/duyệt request ngay trong TUI thay vì phải mở terminal của `mask serve`) chưa code — approval hiện chỉ duyệt được qua terminal của `mask serve` hoặc gọi thẳng `Daemon.Resolve` (vd từ test). Không ảnh hưởng tính đúng của gate: `Approver` là interface, TUI chỉ là một implementation khác của cùng cơ chế Mục 6, không phải điều kiện để phần còn lại hoạt động.
