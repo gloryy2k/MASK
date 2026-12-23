@@ -1,4 +1,4 @@
-package main
+package actions
 
 import (
 	"context"
@@ -54,13 +54,20 @@ modes:
 	}
 	defer audit.Close()
 	bus := core.NewBus(audit)
-	gate := core.NewGate(bus, cliApprover{approve: true}, &proj.Scope) // even pre-approved, unknown cap must still deny
+	approver := fakeApprover{decision: core.DecisionAllow} // even pre-approved, unknown cap must still deny
+	gate := core.NewGate(bus, approver, &proj.Scope)
 
 	fake := &fakedevice.Scripted{}
-	_, _, errPayload, code := runModule(context.Background(), fake, filepath.Base(modDir), "com.acme.bank", "emulator-5554", dir, proj,
-		modeOpts{mode: "auto", fridaBin: "true", modulesDir: filepath.Dir(modDir), windowSec: 1}, bus, gate, "r1")
+	_, _, errPayload, code := RunModule(context.Background(), fake, filepath.Base(modDir), "com.acme.bank", "emulator-5554", dir, proj,
+		ModeOpts{Mode: "auto", FridaBin: "true", ModulesDir: filepath.Dir(modDir), WindowSec: 1}, core.ActorHuman, bus, gate, "r1")
 
 	if errPayload == nil || code != core.ExitDenied {
-		t.Fatalf("want ExitDenied for an unknown capability even when --approve is set, got code=%d err=%+v", code, errPayload)
+		t.Fatalf("want ExitDenied for an unknown capability even when pre-approved, got code=%d err=%+v", code, errPayload)
 	}
+}
+
+type fakeApprover struct{ decision core.Decision }
+
+func (a fakeApprover) Approve(context.Context, core.ApprovalRequest) (core.Decision, error) {
+	return a.decision, nil
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/glory/mask/internal/actions"
 	"github.com/glory/mask/internal/core"
 )
 
@@ -108,7 +109,10 @@ func TestDoctorReturnsEnvelopeWithDeps(t *testing.T) {
 		t.Fatalf("data not a map: %T", env.Data)
 	}
 	deps, ok := data["deps"].([]any)
-	if !ok || len(deps) != len(doctorDeps) {
-		t.Fatalf("want %d deps, got %v", len(doctorDeps), data["deps"])
+	wantEnv, _ := actions.Doctor()
+	wantData, _ := wantEnv.Data.(map[string]any)
+	wantDeps, _ := wantData["deps"].([]actions.DepResult)
+	if !ok || len(deps) != len(wantDeps) {
+		t.Fatalf("want %d deps, got %v", len(wantDeps), data["deps"])
 	}
 }

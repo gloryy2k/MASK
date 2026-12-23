@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -14,7 +12,6 @@ import (
 	"github.com/glory/mask/internal/certutil"
 	"github.com/glory/mask/internal/core"
 	"github.com/glory/mask/internal/device"
-	"github.com/glory/mask/internal/safety"
 )
 
 type setupOpts struct {
@@ -24,6 +21,13 @@ type setupOpts struct {
 	fridaBinPath string // local already-extracted frida-server binary; "" = auto-download via binmgr.Download
 	fridaPort    int
 	approve      bool
+}
+
+func (o setupOpts) toActions(resolvedPort int) actions.SetupOpts {
+	return actions.SetupOpts{
+		CACertPath: o.caCertPath, ProxyAddr: o.proxyAddr, FridaVersion: o.fridaVersion,
+		FridaBinPath: o.fridaBinPath, FridaPort: resolvedPort,
+	}
 }
 
 func newSetupCmd() *cobra.Command {
@@ -46,16 +50,6 @@ func newSetupCmd() *cobra.Command {
 	return cmd
 }
 
-// resolveFridaPort: a fixed non-zero port the caller picked, else a
-// time-derived one. Random/non-reproducible by design (CLAUDE.md: random
-// port) — --plan previews "what would run now", not a promise across runs.
-func resolveFridaPort(requested int) int {
-	if requested != 0 {
-		return requested
-	}
-	return 41000 + int(time.Now().Unix()%5000)
-}
-
 // ensureRootStep restarts adbd as root (no-op if already root). Needed
 // before every remount/push/shell step below: v0.1 emulator images are
 // userdebug/eng with no `su` binary at all (found during the W0 spike) —
@@ -68,15 +62,17 @@ func ensureRootStep(serial string) core.StepFunc {
 	}
 }
 
-func proxyPlanStep(serial, desc, value string) core.StepFunc {
+func proxyPlanStepCLI(serial, desc, value string) core.StepFunc {
 	return func() core.PlanStep {
 		return core.PlanStep{Desc: desc, Capability: "device.wide.proxy", Gated: true,
 			Argv: []string{"adb", "-s", serial, "shell", "settings", "put", "global", "http_proxy", value}}
 	}
 }
 
-// setupSteps is the single place setup's device-mutating argv is built, for
-// BOTH --plan preview and real execution (CONTRACTS §10 invariant 1).
+// setupSteps is the single place --plan's device-mutating argv preview is
+// built (CONTRACTS §10 invariant 1) — the real run's argv is built the same
+// way one level down, inside actions.Setup/certinstall/binmgr; this is only
+// the human-facing dry-run mirror of it.
 func setupSteps(serial string, o setupOpts, hash string, port int) []core.StepFunc {
 	var steps []core.StepFunc
 	steps = append(steps, ensureRootStep(serial))
@@ -85,7 +81,7 @@ func setupSteps(serial string, o setupOpts, hash string, port int) []core.StepFu
 	}
 	steps = append(steps, certinstall.RemountPlan(serial, o.caCertPath, hash)...)
 	if o.proxyAddr != "" {
-		steps = append(steps, proxyPlanStep(serial, "dat global proxy -> "+o.proxyAddr, o.proxyAddr))
+		steps = append(steps, proxyPlanStepCLI(serial, "dat global proxy -> "+o.proxyAddr, o.proxyAddr))
 	}
 	return steps
 }
@@ -101,7 +97,7 @@ func runSetup(ex device.Executor, o setupOpts) error {
 	}
 
 	ctx := context.Background()
-	port := resolveFridaPort(o.fridaPort)
+	port := actions.ResolveFridaPort(o.fridaPort)
 
 	// --plan: build + print steps, touch nothing (not even the host-side
 	// cert hash needs a real device, but it DOES need --ca-cert to exist).
@@ -131,190 +127,14 @@ func runSetup(ex device.Executor, o setupOpts) error {
 	bus := core.NewBus(audit)
 	gate := core.NewGate(bus, cliApprover{approve: o.approve}, &proj.Scope)
 
-	runID := time.Now().UTC().Format("20060102T150405")
-	target := "device:" + serial
-	started := time.Now()
-
-	bus.Publish(core.Event{RunID: runID, Project: flagProject, Actor: core.ActorHuman, Type: "action.started",
-		Fields: map[string]any{"action": "setup", "target": serial}})
-
-	data := map[string]any{}
-	n, total := 0, 5
-	step := func(name, status string) {
-		n++
-		bus.Publish(core.Event{RunID: runID, Project: flagProject, Actor: core.ActorHuman, Type: "step",
-			Fields: map[string]any{"i": n, "n": total, "name": name, "status": status}})
-	}
-
-	step("probe device", "running")
-	cap := device.Probe(ctx, ex, serial)
-	data["probe"] = cap
-	step("probe device", "ok")
-
-	if cap.Kind != "emulator" {
-		return finishSetup(bus, runID, target, data, started, &core.Error{
-			Code: "setup.real_device_unsupported", Where: "setup",
-			Msg:  "cai cert tren may thuc (module/bind-mount) chua ho tro o v0.1",
-			Hint: safety.Hint("setup.real_device_unsupported"),
-		}, core.ExitUnsupport)
-	}
-
-	// Step 2: adb root (not gated — restarts adbd locally, no device-state
-	// change; required before remount/push below on userdebug AVD images,
-	// which ship no `su` binary at all, per the W0 spike finding).
-	step("adb root", "running")
-	_, _, rootErr := ex.Exec(ctx, []string{"adb", "-s", serial, "root"})
-	step("adb root", actions.StatusOf(rootErr == nil))
-
-	// Step 3: frida-server (not gated — CONTRACTS §9 setup only gates cert/proxy).
-	step("frida-server", "running")
-	fridaInfo := map[string]any{"version": o.fridaVersion, "abi": cap.ABI.Value, "running": false}
-	fridaOK := false
-	fridaBinPath := o.fridaBinPath
-	// o.fridaVersion == "" means "don't even try auto-download" (as well as
-	// not knowing what to download) — the --frida-version flag always has a
-	// default via cobra, so a real CLI run never hits this; it's what keeps
-	// setupOpts{} built directly in tests from making a real network call.
-	if fridaBinPath == "" && o.fridaVersion != "" {
-		if abi, ok := cap.ABI.Value.(string); ok && abi != "" {
-			if cacheDir, cerr := binmgr.CacheDir(); cerr == nil {
-				if p, derr := binmgr.Download(ctx, cacheDir, o.fridaVersion, abi); derr == nil {
-					fridaBinPath = p
-					fridaInfo["downloaded"] = true
-				} else {
-					fridaInfo["download_error"] = derr.Error()
-				}
-			}
-		}
-	}
-	if fridaBinPath == "" {
-		fridaInfo["note"] = "bo qua: khong co frida-server (--frida-server-bin rong va tu-tai that bai, xem download_error)"
-	} else {
-		_, runErr := core.RunHarness(ctx, "setup", false, func(s core.PlanStep) error {
-			_, _, e := ex.Exec(ctx, s.Argv)
-			return e
-		}, binmgr.Plan(serial, fridaBinPath, port)...)
-		if runErr != nil {
-			fridaInfo["note"] = "push/run frida-server loi: " + runErr.Error()
-		} else {
-			fridaInfo["port"] = port
-			fridaInfo["running"] = true
-			fridaOK = true
-			proj.LastSetup.FridaPort = port
-		}
-	}
-	data["frida"] = fridaInfo
-	step("frida-server", actions.StatusOf(fridaOK))
-
-	// Step 4: cert install (GATED, device-wide — one approval per step, no batch).
-	step("install system CA", "running")
-	certInfo := map[string]any{"installed": false, "method": "remount", "verified": false}
-	hash, hashErr := certutil.SubjectHashOld(ctx, o.caCertPath)
-	if hashErr != nil {
-		certInfo["error"] = hashErr.Error()
-		data["cert"] = certInfo
-		step("install system CA", "error")
-		_ = proj.Save(dir)
-		return finishSetup(bus, runID, target, data, started, &core.Error{
-			Code: "setup.cert_hash_failed", Msg: hashErr.Error(), Where: "setup",
-			Hint: "kiem tra --ca-cert la file PEM hop le va openssl co trong PATH",
-		}, core.ExitGeneral)
-	}
-	remote := certinstall.RemotePath(hash)
-	certErr := actions.RunGatedSteps(ctx, gate, core.ActorHuman, target, "cai system CA ("+remote+")",
-		certinstall.RemountPlan(serial, o.caCertPath, hash), func(s core.PlanStep) error {
-			_, _, e := ex.Exec(ctx, s.Argv)
-			return e
-		})
-	if certErr != nil {
-		certInfo["error"] = certErr.Error()
-		data["cert"] = certInfo
-		step("install system CA", "denied")
-		_ = proj.Save(dir)
-		code := core.ExitGeneral
-		if errors.Is(certErr, core.ErrDenied) {
-			code = core.ExitDenied
-		}
-		return finishSetup(bus, runID, target, data, started, &core.Error{
-			Code: "setup.cert_denied", Msg: certErr.Error(), Where: "setup",
-			Hint: "chay lai voi --approve neu ban chinh la nguoi duyet hanh dong device-wide nay",
-		}, code)
-	}
-	certInfo["installed"] = true
-	certInfo["hash"] = hash
-	certInfo["remote_path"] = remote
-	certInfo["verified_via"] = ""
-	certInfo["note"] = "verify qua kenh pinning-free (chrome/curl-test-app) chua chay o v0.1 - can thiet bi thuc"
-	data["cert"] = certInfo
-	step("install system CA", "ok")
-	proj.LastSetup.CertHash = hash
-	proj.LastSetup.CertRemotePath = remote
-
-	// Step 5: proxy (GATED, device-wide).
-	step("proxy", "running")
-	proxyInfo := map[string]any{"addr": o.proxyAddr, "on": false}
-	if o.proxyAddr == "" {
-		proxyInfo["note"] = "bo qua: khong truyen --proxy-addr"
-		data["proxy"] = proxyInfo
-		step("proxy", "skipped")
-	} else {
-		proxyErr := actions.RunGatedSteps(ctx, gate, core.ActorHuman, target, "proxy",
-			[]core.StepFunc{proxyPlanStep(serial, "dat global proxy -> "+o.proxyAddr, o.proxyAddr)},
-			func(s core.PlanStep) error {
-				_, _, e := ex.Exec(ctx, s.Argv)
-				return e
-			})
-		if proxyErr != nil {
-			proxyInfo["error"] = proxyErr.Error()
-			data["proxy"] = proxyInfo
-			step("proxy", "denied")
-			_ = proj.Save(dir)
-			code := core.ExitGeneral
-			if errors.Is(proxyErr, core.ErrDenied) {
-				code = core.ExitDenied
-			}
-			return finishSetup(bus, runID, target, data, started, &core.Error{
-				Code: "setup.proxy_denied", Msg: proxyErr.Error(), Where: "setup",
-			}, code)
-		}
-		proxyInfo["on"] = true
-		data["proxy"] = proxyInfo
-		step("proxy", "ok")
-		proj.LastSetup.ProxyAddr = o.proxyAddr
-	}
-
-	_ = proj.Save(dir)
-
-	partial := !fridaOK || certInfo["verified"] != true
-	if partial {
-		return finishSetup(bus, runID, target, data, started, nil, core.ExitPartial)
-	}
-	return finishSetup(bus, runID, target, data, started, nil, core.ExitOK)
-}
-
-func finishSetup(bus *core.Bus, runID, target string, data map[string]any, started time.Time, errPayload *core.Error, code int) error {
-	data["elapsed_ms"] = time.Since(started).Milliseconds()
-	status := "ok"
-	if errPayload != nil {
-		status = "error"
-	} else if code == core.ExitPartial {
-		status = "partial"
-	}
-	bus.Publish(core.Event{RunID: runID, Type: "action.done", Fields: map[string]any{
-		"action": "setup", "status": status, "target": target,
-	}})
-	runID2 := runID
-	env := core.NewEnvelope("setup", &runID2, data)
-	if errPayload != nil {
-		env.Fail(errPayload)
-	} else if code == core.ExitPartial {
-		env.AddWarning("setup.partial", "setup hoan thanh mot phan - xem data de biet buoc nao chua xong")
-	}
+	env, code := actions.Setup(ctx, ex, bus, gate, core.ActorHuman, proj, dir, serial, o.toActions(port))
 	if flagJSON {
 		printJSON(env)
 	} else {
 		printHuman(env)
-		printSetupHuman(data)
+		if d, ok := env.Data.(map[string]any); ok {
+			printSetupHuman(d)
+		}
 	}
 	return exit(code)
 }

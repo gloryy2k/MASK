@@ -3,12 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/glory/mask/internal/actions"
 	"github.com/glory/mask/internal/core"
 	"github.com/glory/mask/internal/device"
 	"github.com/glory/mask/internal/scan"
@@ -25,39 +23,6 @@ func newScanCmd() *cobra.Command {
 	}
 }
 
-// pmPath runs `pm path <pkg>` and splits base.apk from the ABI/density
-// splits (CONTRACTS §9: must merge every split before looking for native
-// libs/framework markers — those live in the split, not base.apk alone).
-func pmPath(ctx context.Context, ex device.Executor, serial, pkg string) (base string, splits []string, err error) {
-	out, _, e := ex.Exec(ctx, []string{"adb", "-s", serial, "shell", "pm", "path", pkg})
-	if e != nil {
-		return "", nil, e
-	}
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "package:"))
-		if line == "" {
-			continue
-		}
-		if strings.HasSuffix(line, "/base.apk") {
-			base = line
-		} else {
-			splits = append(splits, line)
-		}
-	}
-	if base == "" {
-		return "", nil, fmt.Errorf("khong tim thay base.apk cho %s (pm path rong hoac app chua cai)", pkg)
-	}
-	return base, splits, nil
-}
-
-func pullApk(ctx context.Context, ex device.Executor, serial, remote, destDir string) (string, error) {
-	local := filepath.Join(destDir, filepath.Base(remote))
-	if _, _, err := ex.Exec(ctx, []string{"adb", "-s", serial, "pull", remote, local}); err != nil {
-		return "", err
-	}
-	return local, nil
-}
-
 func runScan(ex device.Executor, pkg string) error {
 	proj, dir, errResult := requireProject("scan")
 	if errResult != nil {
@@ -68,56 +33,24 @@ func runScan(ex device.Executor, pkg string) error {
 		return errResult
 	}
 
-	ctx := context.Background()
-	base, splits, err := pmPath(ctx, ex, serial, pkg)
+	audit, err := core.OpenAudit(dir)
 	if err != nil {
-		return emit("scan", nil, nil, &core.Error{
-			Code: "scan.pm_path_failed", Msg: err.Error(), Where: "scan",
-			Hint: "kiem tra pkg da cai tren device (pm path <pkg> tay de doi chung)",
-		}, core.ExitDevice)
+		return emit("scan", nil, nil, &core.Error{Code: "scan.audit_failed", Msg: err.Error(), Where: "scan"}, core.ExitGeneral)
 	}
+	defer audit.Close()
+	bus := core.NewBus(audit)
+	gate := core.NewGate(bus, cliApprover{}, &proj.Scope)
 
-	tmp, err := os.MkdirTemp(dir, "scan-apk-")
-	if err != nil {
-		return emit("scan", nil, nil, &core.Error{Code: "scan.tmp_failed", Msg: err.Error(), Where: "scan"}, core.ExitGeneral)
-	}
-	defer os.RemoveAll(tmp)
-
-	basePath, err := pullApk(ctx, ex, serial, base, tmp)
-	if err != nil {
-		return emit("scan", nil, nil, &core.Error{Code: "scan.pull_failed", Msg: err.Error(), Where: "scan"}, core.ExitDevice)
-	}
-	splitPaths := []string{basePath}
-	for _, s := range splits {
-		p, err := pullApk(ctx, ex, serial, s, tmp)
-		if err != nil {
-			return emit("scan", nil, nil, &core.Error{Code: "scan.pull_failed", Msg: err.Error(), Where: "scan"}, core.ExitDevice)
-		}
-		splitPaths = append(splitPaths, p)
-	}
-
-	result, err := scan.Run(scan.ApkSet{BasePath: basePath, SplitPaths: splitPaths})
-	if err != nil {
-		return emit("scan", nil, nil, &core.Error{Code: "scan.parse_failed", Msg: err.Error(), Where: "scan"}, core.ExitGeneral)
-	}
-	if len(result.Findings) > 0 {
-		if err := core.AppendFindings(dir, result.Findings); err != nil {
-			return emit("scan", nil, nil, &core.Error{Code: "scan.findings_save_failed", Msg: err.Error(), Where: "scan"}, core.ExitGeneral)
-		}
-	}
-
-	code := core.ExitOK
-	if result.Framework.Coverage == "unsupported" {
-		code = core.ExitUnsupport
-	}
+	env, code := actions.Scan(context.Background(), ex, gate, core.ActorHuman, dir, serial, pkg)
 	if flagJSON {
-		env := core.NewEnvelope("scan", nil, result)
-		if code == core.ExitUnsupport {
-			env.AddWarning("scan.framework_unsupported", "framework "+result.Framework.Kind+" chua ho tro o v0.1 (chi Java/OkHttp)")
-		}
 		printJSON(env)
 	} else {
-		printScanHuman(result)
+		printHuman(env)
+		if env.OK {
+			if result, ok := env.Data.(scan.Result); ok {
+				printScanHuman(result)
+			}
+		}
 	}
 	return exit(code)
 }

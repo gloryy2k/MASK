@@ -3,13 +3,10 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/spf13/cobra"
 
-	"github.com/glory/mask/internal/core"
-	"github.com/glory/mask/internal/report"
+	"github.com/glory/mask/internal/actions"
 )
 
 func newReportCmd() *cobra.Command {
@@ -31,55 +28,22 @@ func runReport(pkg, format string) error {
 	if errResult != nil {
 		return errResult
 	}
-	findings, err := core.LoadFindings(dir)
-	if err != nil {
-		return emit("report", nil, nil, &core.Error{Code: "report.load_findings_failed", Msg: err.Error(), Where: "report"}, core.ExitGeneral)
-	}
 
-	rep := report.Build(flagProject, findings)
-	env := core.NewEnvelope("report", nil, nil)
-	if proj.Target.Package != "" && proj.Target.Package != pkg {
-		env.AddWarning("report.package_mismatch", "pkg truyen vao ("+pkg+") khac target.package cua project ("+proj.Target.Package+")")
-	}
-
-	switch format {
-	case "json":
-		env.Data = rep
-		if flagJSON {
-			printJSON(env)
-		} else {
-			printHuman(env)
-			b, _ := json.MarshalIndent(rep, "", "  ")
-			fmt.Println(string(b))
-		}
-		return exit(core.ExitOK)
-
-	case "md", "html":
-		var content string
-		if format == "md" {
-			content = report.RenderMarkdown(rep)
-		} else {
-			content, err = report.RenderHTML(rep)
-			if err != nil {
-				return emit("report", nil, nil, &core.Error{Code: "report.render_failed", Msg: err.Error(), Where: "report"}, core.ExitGeneral)
+	env, code := actions.Report(proj, dir, pkg, format)
+	if flagJSON {
+		printJSON(env)
+	} else {
+		printHuman(env)
+		if env.OK {
+			switch format {
+			case "json":
+				b, _ := json.MarshalIndent(env.Data, "", "  ")
+				fmt.Println(string(b))
+			case "md", "html":
+				data, _ := env.Data.(map[string]any)
+				fmt.Printf("▶ written: %s\n", data["path"])
 			}
 		}
-		path := filepath.Join(dir, "report."+format)
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			return emit("report", nil, nil, &core.Error{Code: "report.write_failed", Msg: err.Error(), Where: "report"}, core.ExitGeneral)
-		}
-		env.Data = map[string]any{"path": path}
-		if flagJSON {
-			printJSON(env)
-		} else {
-			printHuman(env)
-			fmt.Printf("▶ written: %s\n", path)
-		}
-		return exit(core.ExitOK)
-
-	default:
-		return emit("report", nil, nil, &core.Error{
-			Code: "report.bad_format", Msg: "format phai la md|json|html, nhan '" + format + "'", Where: "report",
-		}, core.ExitUsage)
 	}
+	return exit(code)
 }

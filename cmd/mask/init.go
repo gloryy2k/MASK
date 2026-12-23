@@ -1,10 +1,9 @@
 package main
 
 import (
-	"os"
-
 	"github.com/spf13/cobra"
 
+	"github.com/glory/mask/internal/actions"
 	"github.com/glory/mask/internal/core"
 )
 
@@ -24,50 +23,11 @@ func newInitCmd() *cobra.Command {
 }
 
 func runInit(name, pkg, device string) error {
-	if device == "" {
-		return emit("init", nil, nil, &core.Error{
-			Code: "init.missing_device", Msg: "--device bat buoc", Where: "init",
-			Hint: "truyen --device <serial>, dung voi mask devices sau khi co o W2",
-		}, core.ExitUsage)
+	env, code := actions.Init(name, pkg, device, core.ActorHuman)
+	if flagJSON {
+		printJSON(env)
+	} else {
+		printHuman(env)
 	}
-
-	dir, err := core.ProjectDir(name)
-	if err != nil {
-		return emit("init", nil, nil, &core.Error{Code: "init.home_dir", Msg: err.Error(), Where: "init"}, core.ExitGeneral)
-	}
-	if _, statErr := os.Stat(dir); statErr == nil {
-		return emit("init", nil, nil, &core.Error{
-			Code: "init.exists", Msg: "project da ton tai: " + dir, Where: "init",
-		}, core.ExitUsage)
-	}
-
-	proj := &core.ProjectConfig{
-		SchemaVersion: core.ProjectSchemaVersion,
-		Name:          name,
-		Target:        core.Target{Package: pkg},
-		Scope: core.Scope{
-			Mode:          core.ScopeSelfAttest,
-			Authorized:    true,
-			AllowPackages: []string{pkg},
-			AllowDevices:  []string{device},
-		},
-		Device: device,
-	}
-	if err := proj.Save(dir); err != nil {
-		return emit("init", nil, nil, &core.Error{Code: "init.write_failed", Msg: err.Error(), Where: "init"}, core.ExitGeneral)
-	}
-
-	// Audit NDJSON is always on (CLAUDE.md) — record the project's first action.
-	audit, err := core.OpenAudit(dir)
-	if err == nil {
-		defer audit.Close()
-		bus := core.NewBus(audit)
-		bus.Publish(core.Event{
-			Actor: core.ActorHuman, Type: "action.done", Project: name,
-			Fields: map[string]any{"action": "init", "status": "ok"},
-		})
-	}
-
-	data := map[string]any{"project": name, "path": dir, "scope": proj.Scope}
-	return emit("init", nil, data, nil, core.ExitOK)
+	return exit(code)
 }
