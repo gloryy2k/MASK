@@ -112,6 +112,43 @@ func TestProjectAllowDeviceIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestProjectSetScopeModeToEnforcedPersists(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("USERPROFILE", tmp)
+	t.Setenv("HOME", tmp)
+	oldProject, oldJSON := flagProject, flagJSON
+	flagProject, flagJSON = "p1", true
+	defer func() { flagProject, flagJSON = oldProject, oldJSON }()
+	projectFixture(t, "p1")
+
+	if _, err := captureStdout(t, func() error { return runProjectSetScopeMode("enforced") }); err != nil {
+		t.Fatal(err)
+	}
+	proj, _, err := core.LoadProject("p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proj.Scope.Mode != core.ScopeEnforced {
+		t.Fatalf("want mode=enforced, got %v", proj.Scope.Mode)
+	}
+}
+
+func TestProjectSetScopeModeRejectsBadValue(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("USERPROFILE", tmp)
+	t.Setenv("HOME", tmp)
+	oldProject, oldJSON := flagProject, flagJSON
+	flagProject, flagJSON = "p1", true
+	defer func() { flagProject, flagJSON = oldProject, oldJSON }()
+	projectFixture(t, "p1")
+
+	_, err := captureStdout(t, func() error { return runProjectSetScopeMode("yolo") })
+	ee, ok := err.(*exitErr)
+	if !ok || ee.code != core.ExitUsage {
+		t.Fatalf("want exit %d for bad mode, got %v", core.ExitUsage, err)
+	}
+}
+
 func TestProjectShowMissingProjectErrors(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("USERPROFILE", tmp)

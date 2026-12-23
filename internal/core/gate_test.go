@@ -88,6 +88,46 @@ func TestGateApproverDenyBlocksRun(t *testing.T) {
 	}
 }
 
+// TestGateEnforcedScopeDeniesBeforeApproval is the v1.x gate condition
+// (CLAUDE.md, CONTRACTS §3 line 143): in enforced mode, an out-of-scope
+// target is denied before classification/approval even runs - never reaches
+// the Approver, and Run never executes, regardless of capability.
+func TestGateEnforcedScopeDeniesBeforeApproval(t *testing.T) {
+	scope := Scope{Mode: ScopeEnforced, AllowPackages: []string{"com.acme.bank"}}
+	g := NewGate(NewBus(io.Discard), stubApprover{decision: DecisionAllow}, &scope)
+	ran := false
+	err := g.Execute(context.Background(), GatedAction{
+		Capabilities: []string{"device.read"}, // non-gated - would run immediately if scope didn't block first
+		Target:       "com.evil.app",
+		Run:          func() error { ran = true; return nil },
+	})
+	if err != ErrDenied {
+		t.Fatalf("want ErrDenied for out-of-scope target in enforced mode, got %v", err)
+	}
+	if ran {
+		t.Fatal("Run must not execute when enforced scope denies the target")
+	}
+}
+
+// TestGateSelfAttestScopeNeverBlocks: v0.1 default stays self-attest - an
+// out-of-scope target only warns (scope.violation), it still runs.
+func TestGateSelfAttestScopeNeverBlocks(t *testing.T) {
+	scope := Scope{Mode: ScopeSelfAttest, AllowPackages: []string{"com.acme.bank"}}
+	g := NewGate(NewBus(io.Discard), nil, &scope)
+	ran := false
+	err := g.Execute(context.Background(), GatedAction{
+		Capabilities: []string{"device.read"},
+		Target:       "com.other.app",
+		Run:          func() error { ran = true; return nil },
+	})
+	if err != nil {
+		t.Fatalf("self-attest must not block, got %v", err)
+	}
+	if !ran {
+		t.Fatal("self-attest out-of-scope should still run (warn only)")
+	}
+}
+
 func TestGateNonGatedCapabilityRunsWithoutApproval(t *testing.T) {
 	g := NewGate(NewBus(io.Discard), nil, nil) // no approver needed: not gated
 	ran := false

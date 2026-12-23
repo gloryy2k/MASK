@@ -18,6 +18,7 @@ func newProjectCmd() *cobra.Command {
 	cmd.AddCommand(newProjectShowCmd())
 	cmd.AddCommand(newProjectAllowPackageCmd())
 	cmd.AddCommand(newProjectAllowDeviceCmd())
+	cmd.AddCommand(newProjectSetScopeModeCmd())
 	return cmd
 }
 
@@ -52,6 +53,39 @@ func newProjectAllowDeviceCmd() *cobra.Command {
 			return runProjectAllow("allow_devices", args[0])
 		},
 	}
+}
+
+func newProjectSetScopeModeCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "set-scope-mode <self-attest|enforced>",
+		Short: "Doi scope.mode cua project (--project) - 'enforced' la dieu kien gate truoc khi bat agent/MCP",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runProjectSetScopeMode(args[0])
+		},
+	}
+}
+
+// runProjectSetScopeMode flips scope.mode - "enforced" makes Gate.Execute
+// actually deny an out-of-scope target instead of only warning (CLAUDE.md
+// v1.x gate condition, internal/core/gate.go's scopeDenied).
+func runProjectSetScopeMode(mode string) error {
+	const command = "project.set-scope-mode"
+	m := core.ScopeMode(mode)
+	if m != core.ScopeSelfAttest && m != core.ScopeEnforced {
+		return emit(command, nil, nil, &core.Error{
+			Code: command + ".bad_mode", Msg: "mode phai la 'self-attest' hoac 'enforced', got: " + mode, Where: command,
+		}, core.ExitUsage)
+	}
+	proj, dir, errResult := requireProject(command)
+	if errResult != nil {
+		return errResult
+	}
+	proj.Scope.Mode = m
+	if err := proj.Save(dir); err != nil {
+		return emit(command, nil, nil, &core.Error{Code: command + ".write_failed", Msg: err.Error(), Where: command}, core.ExitGeneral)
+	}
+	return emit(command, nil, map[string]any{"scope": proj.Scope}, nil, core.ExitOK)
 }
 
 func newProjectListCmd() *cobra.Command {

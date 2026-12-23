@@ -8,8 +8,14 @@ Bạn đang code **MASK v0.1**: một orchestrator CLI viết bằng **Go** cho 
 
 ## Phạm vi v0.1 — ĐỪNG vượt
 - Chỉ **Java/OkHttp**; thiết bị **rooted + emulator**; làm **emulator x86_64 trước**, máy thật arm64 follow-on.
-- **KHÔNG** MCP/agent (để v1.x), **KHÔNG** non-root/repack (v1.5), **KHÔNG** web dashboard, **KHÔNG** Flutter/RN/Unity.
+- **KHÔNG** non-root/repack (v1.5), **KHÔNG** web dashboard, **KHÔNG** Flutter/RN/Unity.
 - Module đầy đủ duy nhất: `ssl-unpin` (root-hide/debugger-off chỉ để stack chung 1 injection).
+
+## Phạm vi v1.x — lớp agent-driving (MCP), quyết định có chủ ý
+- v0.1 vốn cấm MCP/agent. Quyết định mở lại: bật **lớp agent-driving qua MCP** (agent cùng máy, khác process — vd Claude Code gọi `mask serve` qua loopback, KHÔNG phải điều khiển từ máy khác qua mạng; không cần TLS/auth mạng).
+- Điều kiện bắt buộc trước khi bật: **scope phải cưỡng chế thật** (allowlist, không chỉ self-attest) — xem mục An toàn bên dưới. Không MCP tool nào được chạy nếu điều kiện này chưa xanh.
+- Kiến trúc: `mask serve` (daemon dài hạn, 1 Core/project) → MCP server (1 tool = 1 lệnh CLI, theo CONTRACTS §9) + `mask_check_approval` (poll, vì agent không share terminal nên không gõ y/N trực tiếp được) → TUI có thêm view Approvals để người xem/duyệt agent request. Gate/GatedAction/Approver ở `internal/core` **không đổi signature** cho việc này — agent chỉ là actor khác đập vào cùng gate (đúng ý PLAN.md Phần 4).
+- Giới hạn biết trước, không phải bug: `tls-probe` vẫn cần người thao tác tay trên app đích trong `window_sec` (CONTRACTS §7) — agent-driving bỏ người khỏi khâu điều phối lệnh, không bỏ được người khỏi UI thiết bị.
 
 ## An toàn là yêu cầu cứng (giữ từ v0.1, không hoãn)
 - **Approval gate chặn đồng bộ ở Core** cho mọi hành động rủi ro/device-wide (CONTRACTS §6). Default-deny cho capability lạ.

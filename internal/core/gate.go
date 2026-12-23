@@ -100,6 +100,10 @@ func NewGate(bus *Bus, approver Approver, scope *Scope) *Gate {
 // gated capability blocks on approval before running a.Run(). Non-gated
 // actions run immediately. (CONTRACTS §6 decision flow, steps 1-6.)
 func (g *Gate) Execute(ctx context.Context, a GatedAction) error {
+	if g.scopeDenied(a) {
+		return ErrDenied
+	}
+
 	gated := false
 	for _, c := range a.Capabilities {
 		info, known := capabilities[c]
@@ -115,8 +119,6 @@ func (g *Gate) Execute(ctx context.Context, a GatedAction) error {
 	if !gated {
 		return a.Run()
 	}
-
-	g.emitScopeWarning(a)
 
 	g.nextID++
 	req := ApprovalRequest{
@@ -166,23 +168,37 @@ func (g *Gate) decide(ctx context.Context, req ApprovalRequest, actor Actor) (De
 	return d, string(actor)
 }
 
-// emitScopeWarning publishes scope.violation when self-attest scope doesn't
-// cover the action's target (CONTRACTS §3: enforced=false in v0.1 — warning,
-// not a block; the gate approval step above is what actually blocks).
-func (g *Gate) emitScopeWarning(a GatedAction) {
+// scopeDenied checks a.Target against Scope before any capability
+// classification (CONTRACTS §3). In self-attest mode (v0.1 default) it never
+// blocks here — it only warns via scope.violation{enforced:false} and lets
+// the approval gate below be the real control. In enforced mode (CLAUDE.md
+// v1.x gate condition) it denies outright — scope.violation{enforced:true} —
+// before an action is even classified, so an out-of-scope action never
+// reaches the capability/approval flow at all.
+func (g *Gate) scopeDenied(a GatedAction) bool {
 	if g.Scope == nil {
-		return
+		return false
 	}
-	var needsConfirm bool
+	var allowed, needsConfirm bool
 	var requested string
 	var allow []string
 	if strings.HasPrefix(a.Target, "device:") {
 		serial := strings.TrimPrefix(a.Target, "device:")
-		_, needsConfirm, _ = g.Scope.CheckDevice(serial)
+		allowed, needsConfirm, _ = g.Scope.CheckDevice(serial)
 		requested, allow = serial, g.Scope.AllowDevices
 	} else if a.Target != "" {
-		_, needsConfirm, _ = g.Scope.CheckPackage(a.Target)
+		allowed, needsConfirm, _ = g.Scope.CheckPackage(a.Target)
 		requested, allow = a.Target, g.Scope.AllowPackages
+	} else {
+		return false
+	}
+	if !allowed {
+		g.publish("scope.violation", map[string]any{
+			"requested": requested,
+			"allow":     allow,
+			"enforced":  true,
+		})
+		return true
 	}
 	if needsConfirm {
 		g.publish("scope.violation", map[string]any{
@@ -191,6 +207,7 @@ func (g *Gate) emitScopeWarning(a GatedAction) {
 			"enforced":  false,
 		})
 	}
+	return false
 }
 
 func (g *Gate) publishDenied(a GatedAction, code, msg string) {

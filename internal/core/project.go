@@ -109,11 +109,18 @@ func ProjectDir(name string) (string, error) {
 	return filepath.Join(root, name), nil
 }
 
-// Save writes project.yaml under dir, creating dir if needed.
+// Save writes project.yaml under dir, creating dir if needed. Takes the
+// project's Lock for the write so a one-shot CLI command and a long-lived
+// `mask serve` (or two CLI invocations) can never interleave two writes.
 func (p *ProjectConfig) Save(dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
+	lock, err := AcquireLock(dir)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
 	b, err := yaml.Marshal(p)
 	if err != nil {
 		return err
