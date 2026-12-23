@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/glory/mask/internal/actions"
 	"github.com/glory/mask/internal/binmgr"
 	"github.com/glory/mask/internal/certinstall"
 	"github.com/glory/mask/internal/certutil"
@@ -163,7 +164,7 @@ func runSetup(ex device.Executor, o setupOpts) error {
 	// which ship no `su` binary at all, per the W0 spike finding).
 	step("adb root", "running")
 	_, _, rootErr := ex.Exec(ctx, []string{"adb", "-s", serial, "root"})
-	step("adb root", statusOf(rootErr == nil))
+	step("adb root", actions.StatusOf(rootErr == nil))
 
 	// Step 3: frida-server (not gated — CONTRACTS §9 setup only gates cert/proxy).
 	step("frida-server", "running")
@@ -203,7 +204,7 @@ func runSetup(ex device.Executor, o setupOpts) error {
 		}
 	}
 	data["frida"] = fridaInfo
-	step("frida-server", statusOf(fridaOK))
+	step("frida-server", actions.StatusOf(fridaOK))
 
 	// Step 4: cert install (GATED, device-wide — one approval per step, no batch).
 	step("install system CA", "running")
@@ -220,7 +221,7 @@ func runSetup(ex device.Executor, o setupOpts) error {
 		}, core.ExitGeneral)
 	}
 	remote := certinstall.RemotePath(hash)
-	certErr := runGatedSteps(ctx, gate, core.ActorHuman, target, "cai system CA ("+remote+")",
+	certErr := actions.RunGatedSteps(ctx, gate, core.ActorHuman, target, "cai system CA ("+remote+")",
 		certinstall.RemountPlan(serial, o.caCertPath, hash), func(s core.PlanStep) error {
 			_, _, e := ex.Exec(ctx, s.Argv)
 			return e
@@ -257,7 +258,7 @@ func runSetup(ex device.Executor, o setupOpts) error {
 		data["proxy"] = proxyInfo
 		step("proxy", "skipped")
 	} else {
-		proxyErr := runGatedSteps(ctx, gate, core.ActorHuman, target, "proxy",
+		proxyErr := actions.RunGatedSteps(ctx, gate, core.ActorHuman, target, "proxy",
 			[]core.StepFunc{proxyPlanStep(serial, "dat global proxy -> "+o.proxyAddr, o.proxyAddr)},
 			func(s core.PlanStep) error {
 				_, _, e := ex.Exec(ctx, s.Argv)
@@ -289,13 +290,6 @@ func runSetup(ex device.Executor, o setupOpts) error {
 		return finishSetup(bus, runID, target, data, started, nil, core.ExitPartial)
 	}
 	return finishSetup(bus, runID, target, data, started, nil, core.ExitOK)
-}
-
-func statusOf(ok bool) string {
-	if ok {
-		return "ok"
-	}
-	return "skipped"
 }
 
 func finishSetup(bus *core.Bus, runID, target string, data map[string]any, started time.Time, errPayload *core.Error, code int) error {

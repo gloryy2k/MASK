@@ -1,4 +1,4 @@
-package main
+package actions
 
 import (
 	"context"
@@ -19,8 +19,8 @@ func devicesFake() *fakedevice.Scripted {
 	}}
 }
 
-func TestDevicesCoreListsProbedDevices(t *testing.T) {
-	env, caps, code := devicesCore(context.Background(), devicesFake(), "")
+func TestDevicesListsProbedDevices(t *testing.T) {
+	env, caps, code := Devices(context.Background(), devicesFake(), "")
 	if code != core.ExitOK {
 		t.Fatalf("want ExitOK, got %d (%+v)", code, env)
 	}
@@ -32,8 +32,8 @@ func TestDevicesCoreListsProbedDevices(t *testing.T) {
 	}
 }
 
-func TestDevicesCoreFilterToUnknownSerialIsNoneFound(t *testing.T) {
-	_, caps, code := devicesCore(context.Background(), devicesFake(), "does-not-exist")
+func TestDevicesFilterToUnknownSerialIsNoneFound(t *testing.T) {
+	_, caps, code := Devices(context.Background(), devicesFake(), "does-not-exist")
 	if code != core.ExitDevice {
 		t.Fatalf("want ExitDevice, got %d", code)
 	}
