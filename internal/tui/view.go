@@ -34,7 +34,7 @@ func (m Model) View() string {
 		devicesWidth = 0
 	}
 	actionsWidth := 26
-	if m.width < 100 {
+	if m.width < 100 || m.resolve != nil {
 		actionsWidth = 0
 	}
 	mainWidth := m.width - devicesWidth - actionsWidth
@@ -125,6 +125,8 @@ func (m Model) renderMain(w, h int) string {
 		b.WriteString(m.renderFindings(w - 4))
 	case tabTraffic:
 		b.WriteString(m.renderTraffic(w - 4))
+	case tabApprovals:
+		b.WriteString(m.renderApprovals(w - 4))
 	default:
 		b.WriteString(m.renderLog(w - 4))
 	}
@@ -132,9 +134,8 @@ func (m Model) renderMain(w, h int) string {
 }
 
 func (m Model) renderTabs() string {
-	tabs := []tab{tabLog, tabFindings, tabTraffic}
 	var rendered []string
-	for _, t := range tabs {
+	for _, t := range m.tabs() {
 		if t == m.activeTab {
 			rendered = append(rendered, styleTabOn.Render(t.String()))
 		} else {
@@ -230,6 +231,52 @@ func (m Model) renderFindings(w int) string {
 	return b.String()
 }
 
+// renderApprovals lists every pending "approval.requested" this daemon has
+// seen, oldest first - today always actor=agent, since the only thing that
+// submits into a running `mask serve`'s Gate is an MCP tool call; a one-shot
+// CLI command run separately builds its own Gate/approver and never reaches
+// here. Each item is approved/denied one at a time (y/n below) - never a
+// batch, by construction: there is no "approve all" key, matching CONTRACTS
+// §6.5 for destructive capability classes.
+func (m Model) renderApprovals(w int) string {
+	if len(m.approvals) == 0 {
+		b := styleMuted.Render("không có approval nào đang chờ")
+		if m.lastApproval != "" {
+			b += "\n" + m.lastApproval
+		}
+		return b
+	}
+	var b strings.Builder
+	for i, a := range m.approvals {
+		gated := ""
+		if a.DeviceWide {
+			gated = styleWarn.Render(" [DEVICE-WIDE]")
+		}
+		line := fmt.Sprintf("[%s] %s%s", a.Actor, a.Title, gated)
+		line = truncateW(line, w)
+		if i == m.selected {
+			b.WriteString(styleSelected.Render(line))
+		} else {
+			b.WriteString(statusStyle("pending").Render(line))
+		}
+		b.WriteString("\n")
+		if i == m.selected {
+			b.WriteString(styleMuted.Render(truncateW(fmt.Sprintf("  target:%s  cap:%v", a.Target, a.Capabilities), w)))
+			b.WriteString("\n")
+			b.WriteString(styleMuted.Render(truncateW("  argv: mask "+strings.Join(a.Argv, " "), w)))
+			b.WriteString("\n")
+		}
+	}
+	if m.approveErr != "" {
+		b.WriteString(styleBad.Render("✗ " + m.approveErr))
+		b.WriteString("\n")
+	}
+	if m.lastApproval != "" {
+		b.WriteString(styleMuted.Render(m.lastApproval))
+	}
+	return b.String()
+}
+
 // renderActionsPanel draws the right sidebar: just the command list plus a
 // one-line caption for whichever item the cursor is on - full captions for
 // everything at once was more clutter than help, so only the highlighted
@@ -321,6 +368,9 @@ func (m Model) renderActionFlow(w int) string {
 
 func (m Model) renderStatusBar() string {
 	hints := "↑/↓ chọn  Tab chuyển  l actions  r làm mới  ? trợ giúp  q thoát"
+	if m.resolve != nil {
+		hints = "↑/↓ chọn  Tab chuyển  r làm mới  ? trợ giúp  q thoát"
+	}
 	switch m.actionStage {
 	case stageInput:
 		hints = "gõ giá trị  Enter tiếp  Esc hủy  ctrl+c thoát"
@@ -329,6 +379,8 @@ func (m Model) renderStatusBar() string {
 	default:
 		if m.focus == focusActions {
 			hints = "↑/↓ chọn action  Enter chạy  h quay lại  ? trợ giúp  q thoát"
+		} else if m.activeTab == tabApprovals {
+			hints = "↑/↓ chọn  y duyệt  n từ chối  Tab chuyển  ? trợ giúp  q thoát"
 		}
 	}
 	return styleStatusBar.Width(m.width).Render(truncateW(hints, m.width))
@@ -339,24 +391,42 @@ func (m Model) renderHelp() string {
 		styleBold.Render("MASK TUI — trợ giúp"),
 		"",
 		"↑/k, ↓/j   di chuyển trong danh sách đang xem",
-		"Tab        chuyển Log -> Findings -> Traffic",
-		"h/l        chuyển focus main <-> panel Actions (bên phải)",
+		"Tab        chuyển giữa các tab",
 		"r          làm mới devices + log + findings",
 		"?          đóng/mở màn hình này",
 		"q, ctrl+c  thoát",
 		"",
-		styleMuted.Render("Actions (panel bên phải): l để focus, ↑/↓ chọn lệnh, Enter chạy"),
-		styleMuted.Render("(tham số còn thiếu sẽ hỏi trước, doctor/devices chạy ngay). Lệnh"),
-		styleMuted.Render("gated (setup/teardown) hiện bước thật qua --plan để xác nhận trước;"),
-		styleMuted.Render("khi chạy thật, TUI nhường hẳn terminal cho chính 'mask <lệnh>'"),
-		styleMuted.Render("(tea.ExecProcess) - duyệt y/N là CLI thật, từng bước riêng, không"),
-		styleMuted.Render("batch. Xong tự động resume + làm mới."),
-		"",
+	}
+	if m.resolve != nil {
+		lines = append(lines,
+			styleMuted.Render("Approvals: mọi approval.requested đang chờ của 'mask serve' này -"),
+			styleMuted.Render("hiện tại chỉ agent (gọi qua MCP tool) nộp vào đây; 1 lệnh CLI chạy"),
+			styleMuted.Render("riêng (vd 'mask teardown' trong terminal khác) có gate/approver"),
+			styleMuted.Render("riêng của nó, không hiện ở tab này. ↑/↓ chọn 1 cái, 'y' duyệt /"),
+			styleMuted.Render("'n' từ chối - luôn từng cái, không có phím 'duyệt tất cả'"),
+			styleMuted.Render("(CONTRACTS §6.5). Hết hạn (15') tự động deny."),
+			"",
+		)
+		if m.mcpInfo != "" {
+			lines = append(lines, styleMuted.Render("mcp: "+m.mcpInfo), "")
+		}
+	} else {
+		lines = append(lines,
+			styleMuted.Render("Actions (panel bên phải): l để focus, ↑/↓ chọn lệnh, Enter chạy"),
+			styleMuted.Render("(tham số còn thiếu sẽ hỏi trước, doctor/devices chạy ngay). Lệnh"),
+			styleMuted.Render("gated (setup/teardown) hiện bước thật qua --plan để xác nhận trước;"),
+			styleMuted.Render("khi chạy thật, TUI nhường hẳn terminal cho chính 'mask <lệnh>'"),
+			styleMuted.Render("(tea.ExecProcess) - duyệt y/N là CLI thật, từng bước riêng, không"),
+			styleMuted.Render("batch. Xong tự động resume + làm mới."),
+			"",
+		)
+	}
+	lines = append(lines,
 		styleMuted.Render("Traffic đọc event `flow` từ audit.log (metadata: host/method/path/"),
 		styleMuted.Render("status/decrypted) - ghi bởi 'mask run'/'mask mode --flow-log'."),
 		"",
 		styleMuted.Render("nhấn ? để quay lại"),
-	}
+	)
 	return lipgloss.NewStyle().Padding(1, 2).Render(strings.Join(lines, "\n"))
 }
 

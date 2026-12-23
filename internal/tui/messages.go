@@ -37,3 +37,7 @@ type actionDoneMsg struct {
 	sub string
 	err error
 }
+
+// busEventMsg carries the next event off an attached daemon's live Bus
+// (Approvals tab only - see watchBus).
+type busEventMsg struct{ ev core.Event }

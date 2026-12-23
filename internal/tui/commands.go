@@ -81,6 +81,20 @@ func loadPlan(bin string, argv []string) tea.Cmd {
 	}
 }
 
+// watchBus waits for the next event off an attached daemon's live Bus and
+// turns it into a tea.Msg. Update must re-issue this Cmd after handling one
+// (bubbletea's standard pattern for subscribing to an external channel) -
+// a single call only ever delivers one event, it doesn't loop.
+func watchBus(sub <-chan core.Event) tea.Cmd {
+	return func() tea.Msg {
+		ev, ok := <-sub
+		if !ok {
+			return nil
+		}
+		return busEventMsg{ev: ev}
+	}
+}
+
 // runAction hands the real terminal to `<bin> <argv...>` for the duration of
 // the run (tea.ExecProcess pauses this Program's own rendering) - the child
 // is the unmodified `mask` CLI, approval prompt included, writing to the

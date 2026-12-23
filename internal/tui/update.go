@@ -9,6 +9,8 @@ import (
 
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/glory/mask/internal/core"
 )
 
 // Update is a pure function of (Model, Msg) → (Model, Cmd): all I/O happens
@@ -71,8 +73,52 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case actionDoneMsg:
 		return m.finishAction(msg)
+
+	case busEventMsg:
+		return m.handleBusEvent(msg.ev)
 	}
 	return m, nil
+}
+
+// handleBusEvent keeps m.approvals in sync with the attached daemon's own
+// Bus: a new "approval.requested" (today always actor=agent - only MCP tool
+// calls submit into this daemon's Gate; a one-shot CLI command run
+// separately has its own Gate/approver and never appears here) is appended;
+// "approval.resolved" removes it, whether resolved from this TUI (y/n below)
+// or by timeout (CONTRACTS §6 step 4).
+func (m Model) handleBusEvent(ev core.Event) (tea.Model, tea.Cmd) {
+	switch ev.Type {
+	case "approval.requested":
+		id, _ := ev.Fields["approval_id"].(string)
+		title, _ := ev.Fields["title"].(string)
+		target, _ := ev.Fields["target"].(string)
+		deviceWide, _ := ev.Fields["device_wide"].(bool)
+		var caps, argv []string
+		if cs, ok := ev.Fields["capabilities"].([]string); ok {
+			caps = cs
+		}
+		if av, ok := ev.Fields["argv"].([]string); ok {
+			argv = av
+		}
+		m.approvals = append(m.approvals, pendingApproval{
+			ID: id, Title: title, Target: target, DeviceWide: deviceWide,
+			Capabilities: caps, Actor: string(ev.Actor), Argv: argv,
+		})
+	case "approval.resolved":
+		id, _ := ev.Fields["approval_id"].(string)
+		decision, _ := ev.Fields["decision"].(string)
+		for i, a := range m.approvals {
+			if a.ID == id {
+				m.approvals = append(m.approvals[:i], m.approvals[i+1:]...)
+				break
+			}
+		}
+		if decision != "" {
+			m.lastApproval = fmt.Sprintf("%s %s: %s", statusSymbol(decision), id, decision)
+		}
+		m.selected = clamp(m.selected, 0, len(m.approvals)-1)
+	}
+	return m, watchBus(m.approveSub)
 }
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -91,13 +137,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.showHelp = !m.showHelp
 		return m, nil
 	case key.Matches(msg, Keys.Tab):
-		switch m.activeTab {
-		case tabLog:
-			m.activeTab = tabFindings
-		case tabFindings:
-			m.activeTab = tabTraffic
-		default:
-			m.activeTab = tabLog
+		tabs := m.tabs()
+		for i, t := range tabs {
+			if t == m.activeTab {
+				m.activeTab = tabs[(i+1)%len(tabs)]
+				break
+			}
 		}
 		m.selected = 0
 		return m, nil
@@ -109,8 +154,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, loadLog(m.projectDir), loadFindings(m.projectDir))
 		}
 		return m, tea.Batch(cmds...)
+	case m.activeTab == tabApprovals && (msg.String() == "y" || msg.String() == "n"):
+		return m.resolveSelectedApproval(msg.String() == "y")
 	case key.Matches(msg, Keys.Right):
-		m.focus = focusActions
+		if m.resolve == nil { // Actions sidebar only exists standalone (no live daemon to bypass its gate)
+			m.focus = focusActions
+		}
 		return m, nil
 	case key.Matches(msg, Keys.Left):
 		m.focus = focusMain
@@ -248,9 +297,33 @@ func (m Model) activeListLen() int {
 		return len(m.findings)
 	case tabTraffic:
 		return len(m.trafficLines())
+	case tabApprovals:
+		return len(m.approvals)
 	default:
 		return len(m.logLines)
 	}
+}
+
+// resolveSelectedApproval sends the human's y/N decision for the selected
+// pending item straight to the attached daemon (d.Resolve) - the item
+// disappears once the matching "approval.resolved" event comes back round
+// the Bus (handleBusEvent), not optimistically here, so a timeout racing a
+// keypress can't desync the list from what the Gate actually decided.
+func (m Model) resolveSelectedApproval(allow bool) (tea.Model, tea.Cmd) {
+	if m.selected < 0 || m.selected >= len(m.approvals) {
+		return m, nil
+	}
+	a := m.approvals[m.selected]
+	decision := core.DecisionDeny
+	if allow {
+		decision = core.DecisionAllow
+	}
+	if !m.resolve(a.ID, decision) {
+		m.approveErr = a.ID + ": da het han hoac da duoc duyet roi"
+	} else {
+		m.approveErr = ""
+	}
+	return m, nil
 }
 
 // trafficLines filters the already-loaded log lines down to `flow` events

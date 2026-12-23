@@ -475,7 +475,7 @@ Giữ sống **một** `Bus`/`Gate`/`Queue` cho suốt vòng đời process (kh�
 
 - `serve.lock` (PID file, tách biệt với `.lock` ngắn hạn của `project.yaml`'s mỗi lần `Save`) giữ suốt vòng đời; instance thứ hai trên cùng project bị từ chối ngay khi khởi động. Lock cũ của process đã chết (crash, không qua `defer Release()`) được tự nhận lại (kiểm PID còn sống hay không).
 - In ra 1 dòng khởi động: địa chỉ MCP + token (Mục 11.2), rồi chờ `Ctrl+C`/`SIGTERM`.
-- Người duyệt approval hiện tại: terminal của chính `mask serve` — một goroutine subscribe `Bus`, in request (`actor`, `title`, `target`, `capabilities`, `argv`) và đọc `y/N` từ stdin, dùng lại đúng quy ước `cliApprover` của CLI. Chưa có TUI Approvals view (Mục 11.4) — đây KHÔNG phải giới hạn tạm thời sẽ vá sau trong v1.x hiện tại, chỉ là bề mặt UI khác cho cùng một `Approver`.
+- Người duyệt approval: mặc định, terminal của chính `mask serve` — một goroutine subscribe `Bus`, in request (`actor`, `title`, `target`, `capabilities`, `argv`) và đọc `y/N` từ stdin, dùng lại đúng quy ước `cliApprover` của CLI. Với `mask serve --tui`, thay bằng tab **Approvals** của TUI (Mục 11.4) — cùng một `Daemon.Resolve`/`Approver` phía sau, chỉ khác bề mặt UI; không dùng được cả hai cùng lúc (một goroutine đọc stdin, một bubbletea chiếm màn hình).
 - Approval không có người duyệt trong `DefaultApprovalTimeout` (15 phút) → tự động `timeout` (deny), giống Mục 6 bước 4 ("timeout → deny"), chỉ khác thời lượng (CLI y/N chờ vô hạn trên tty thật; agent không share terminal nên cần cửa sổ dài hơn).
 
 ### 11.2 Transport: loopback + bearer token
@@ -524,6 +524,14 @@ Mọi field `?` có default giống flag CLI tương ứng (`mode: "auto"`, `fri
 
 **Giới hạn biết trước, không phải bug (`shortcut` trong code — `Daemon.SubmitFunc`'s doc comment):** một lệnh nhiều bước gated liên tiếp (vd `mask setup` với cả cert *và* proxy đều cần duyệt) chỉ lộ `approval_id` của bước gated **đầu tiên** cho mỗi lần gọi tool. Nếu bước đó được duyệt/từ chối xong mà lệnh còn bước gated tiếp theo, agent hiện chưa có cách biết — gọi lại tool sẽ **chạy lại từ đầu** (làm lại các bước đã xong). Chấp nhận được với số bước gated hiện tại (setup: tối đa 2, nối tiếp nhau); nâng cấp (làm `fn` resumable theo từng bước) trước khi thêm lệnh có >2 bước gated nối tiếp vào danh sách này.
 
-### 11.4 Chưa làm (named gap)
+### 11.4 TUI Approvals view
 
-TUI Approvals view (người xem/duyệt request ngay trong TUI thay vì phải mở terminal của `mask serve`) chưa code — approval hiện chỉ duyệt được qua terminal của `mask serve` hoặc gọi thẳng `Daemon.Resolve` (vd từ test). Không ảnh hưởng tính đúng của gate: `Approver` là interface, TUI chỉ là một implementation khác của cùng cơ chế Mục 6, không phải điều kiện để phần còn lại hoạt động.
+```
+mask serve --project <name> --tui
+```
+
+Thay vì prompt `y/N` trên terminal của `mask serve`, mở TUI (`internal/tui`) với tab thứ 4 "Approvals" bên cạnh Log/Findings/Traffic — cần TTY thật (`isatty`, giống `mask tui`). TUI nối trực tiếp vào `Daemon` đang sống (`d.Bus.Subscribe()` + `d.Resolve`), không qua file hay subprocess:
+
+- Mỗi `approval.requested` daemon này thấy được thêm vào danh sách; chọn 1 cái (↑/↓), `y` duyệt / `n` từ chối — gọi thẳng `Daemon.Resolve`. Không có phím "duyệt tất cả" (Mục 6.5: lớp phá hoại luôn duyệt từng cái). Mục bị gỡ khỏi danh sách khi `approval.resolved` quay lại qua `Bus` (duyệt/từ chối từ chính TUI, hoặc timeout 15 phút Mục 11.1) — không gỡ lạc quan ngay khi bấm phím, để không lệch với quyết định thật của Gate nếu trùng thời điểm hết hạn.
+- **Giới hạn kiến trúc hiện tại (không phải bug của Approvals view):** danh sách này chỉ hiện request có `actor: "agent"` — vì đường duy nhất nộp hành động vào `Gate` của **daemon đang chạy** là MCP tool call (Mục 11.3 hardcode `core.ActorAgent`). Một lệnh CLI một lần chạy riêng (`mask teardown` ở terminal khác) dựng `Gate`/`Approver` của chính nó (prompt `y/N` trên terminal đó), hoàn toàn tách biệt — không bao giờ hiện ở tab này, dù cùng project. Sẽ hiện `actor: "human"` ở đây nếu sau này có thêm đường CLI nộp thẳng vào daemon (vd `mask submit`) — không cần sửa `internal/tui` hay `internal/core`.
+- Khi `--tui`, panel Actions (sidebar bên phải, `mask tui` độc lập) bị ẩn: cho một con người cùng lúc tự ý spawn `mask setup`/`teardown` làm subprocess riêng (Gate riêng, không qua `Daemon.Resolve`) trong khi daemon đang chạy là đúng điều Mục 4 rủi ro #... "concurrent human-CLI + agent-MCP... không double-run" cảnh báo — chưa có test cho race này (Mục 5 kế hoạch), nên chặn luôn đường gây ra nó ở UI thay vì dựa vào kỷ luật người dùng.

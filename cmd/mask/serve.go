@@ -9,21 +9,28 @@ import (
 	"path/filepath"
 	"syscall"
 
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 
 	"github.com/glory/mask/internal/core"
 	"github.com/glory/mask/internal/daemon"
+	"github.com/glory/mask/internal/device"
+	"github.com/glory/mask/internal/tui"
 )
 
 func newServeCmd() *cobra.Command {
-	return &cobra.Command{
+	var useTui bool
+	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Chay daemon dai han cho 1 project (--project) - nen cho lop agent-driving qua MCP (v1.x)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runServe()
+			return runServe(useTui)
 		},
 	}
+	cmd.Flags().BoolVar(&useTui, "tui", false, "duyet approval qua TUI (Approvals tab) thay vi prompt y/N tren terminal")
+	return cmd
 }
 
 // runServe keeps one project's Core (Bus/Gate/Queue) alive across many
@@ -32,11 +39,14 @@ func newServeCmd() *cobra.Command {
 // At most one `mask serve` per project: it holds serve.lock for its whole
 // life (separate from ProjectConfig.Save's own short-lived .lock, so the
 // daemon can still Save() internally without self-deadlocking).
-func runServe() error {
+func runServe(useTui bool) error {
 	const command = "serve"
 	proj, dir, errResult := requireProject(command)
 	if errResult != nil {
 		return errResult
+	}
+	if useTui && !isatty.IsTerminal(os.Stdout.Fd()) {
+		return emit(command, nil, nil, &core.Error{Code: command + ".tui_needs_tty", Msg: "--tui can mot TTY thuc", Where: command}, core.ExitUsage)
 	}
 
 	lifeLock, err := core.AcquireLock(filepath.Join(dir, "serve.lock"))
@@ -59,12 +69,25 @@ func runServe() error {
 	}
 	defer stopMCP()
 
+	fmt.Printf("mask serve: project=%s pkg=%s device=%s - Ctrl+C de dung\n", proj.Name, proj.Target.Package, proj.Device)
+	fmt.Printf("mcp: http://%s/  (header: Authorization: Bearer %s)\n", mcpAddr, mcpToken)
+
+	if useTui {
+		binPath, err := os.Executable()
+		if err != nil {
+			binPath = os.Args[0]
+		}
+		mcpInfo := fmt.Sprintf("http://%s/  (header: Authorization: Bearer %s)", mcpAddr, mcpToken)
+		m := tui.New(device.RealExecutor{}, proj.Name, proj, dir, nil, binPath).Attach(d.Bus.Subscribe(), d.Resolve, mcpInfo)
+		if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
+			return emit(command, nil, nil, &core.Error{Code: command + ".tui_failed", Msg: err.Error(), Where: command}, core.ExitGeneral)
+		}
+		return exit(core.ExitOK)
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go watchApprovals(ctx, d)
-
-	fmt.Printf("mask serve: project=%s pkg=%s device=%s - Ctrl+C de dung\n", proj.Name, proj.Target.Package, proj.Device)
-	fmt.Printf("mcp: http://%s/  (header: Authorization: Bearer %s)\n", mcpAddr, mcpToken)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)

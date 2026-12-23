@@ -24,6 +24,7 @@ const (
 	tabLog tab = iota
 	tabFindings
 	tabTraffic
+	tabApprovals
 )
 
 func (t tab) String() string {
@@ -32,9 +33,24 @@ func (t tab) String() string {
 		return "Findings"
 	case tabTraffic:
 		return "Traffic"
+	case tabApprovals:
+		return "Approvals"
 	default:
 		return "Log"
 	}
+}
+
+// pendingApproval mirrors one "approval.requested" event (CONTRACTS §2/§6) -
+// kept only while awaiting a decision, removed once the matching
+// "approval.resolved" event arrives (allow/deny/timeout).
+type pendingApproval struct {
+	ID           string
+	Title        string
+	Target       string
+	Capabilities []string
+	DeviceWide   bool
+	Actor        string
+	Argv         []string
 }
 
 // focusArea picks which pane ↑/↓/Enter act on: the active tab's own list,
@@ -114,6 +130,39 @@ type Model struct {
 	actionPlan  *core.Plan
 	actionErr   string
 	lastRun     string
+
+	// Approvals tab: only live when Attach was called (`mask serve --tui`) -
+	// a standalone `mask tui` has no daemon to resolve into, so the tab is
+	// hidden (tabs()) and these stay nil/zero.
+	approveSub   <-chan core.Event
+	resolve      func(id string, decision core.Decision) bool
+	mcpInfo      string
+	approvals    []pendingApproval
+	approveErr   string
+	lastApproval string
+}
+
+// Attach wires m to a live daemon's Bus/Resolve, turning on the Approvals
+// tab - unlike Log/Findings/Traffic (tail a file) or Actions (spawn a
+// subprocess), resolving an approval must call back into the SAME process
+// that's blocked waiting on it, so this needs a live daemon, not a file.
+// mcpInfo is shown in the help screen (the MCP endpoint/token flash by on
+// mask serve's startup print, before the alt-screen takes over).
+func (m Model) Attach(sub <-chan core.Event, resolve func(id string, decision core.Decision) bool, mcpInfo string) Model {
+	m.approveSub = sub
+	m.resolve = resolve
+	m.mcpInfo = mcpInfo
+	return m
+}
+
+// tabs lists the tabs currently shown - Approvals only appears when Attach
+// was called.
+func (m Model) tabs() []tab {
+	ts := []tab{tabLog, tabFindings, tabTraffic}
+	if m.resolve != nil {
+		ts = append(ts, tabApprovals)
+	}
+	return ts
 }
 
 // New builds the initial Model. project may be nil (no --project given or
@@ -133,6 +182,9 @@ func (m Model) Init() tea.Cmd {
 	cmds := []tea.Cmd{loadDevices(m.ex), tick(5 * time.Second)}
 	if m.projectDir != "" {
 		cmds = append(cmds, loadLog(m.projectDir), loadFindings(m.projectDir))
+	}
+	if m.approveSub != nil {
+		cmds = append(cmds, watchBus(m.approveSub))
 	}
 	return tea.Batch(cmds...)
 }
