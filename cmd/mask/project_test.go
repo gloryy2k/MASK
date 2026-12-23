@@ -51,6 +51,82 @@ func TestProjectListShowsCreatedProjects(t *testing.T) {
 	}
 }
 
+func projectFixture(t *testing.T, name string) {
+	t.Helper()
+	proj := &core.ProjectConfig{
+		SchemaVersion: core.ProjectSchemaVersion, Name: name,
+		Target: core.Target{Package: "com.acme.bank"},
+		Scope:  core.Scope{Mode: core.ScopeSelfAttest, AllowPackages: []string{"com.acme.bank"}, AllowDevices: []string{"emulator-5554"}},
+		Device: "emulator-5554",
+	}
+	dir, err := core.ProjectDir(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := proj.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProjectAllowDeviceAppendsAndPersists(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("USERPROFILE", tmp)
+	t.Setenv("HOME", tmp)
+	oldProject, oldJSON := flagProject, flagJSON
+	flagProject, flagJSON = "p1", true
+	defer func() { flagProject, flagJSON = oldProject, oldJSON }()
+	projectFixture(t, "p1")
+
+	if _, err := captureStdout(t, func() error { return runProjectAllow("allow_devices", "emulator-9999") }); err != nil {
+		t.Fatal(err)
+	}
+	proj, _, err := core.LoadProject("p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(proj.Scope.AllowDevices) != 2 || proj.Scope.AllowDevices[1] != "emulator-9999" {
+		t.Fatalf("want emulator-9999 appended, got %v", proj.Scope.AllowDevices)
+	}
+}
+
+func TestProjectAllowDeviceIsIdempotent(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("USERPROFILE", tmp)
+	t.Setenv("HOME", tmp)
+	oldProject, oldJSON := flagProject, flagJSON
+	flagProject, flagJSON = "p1", true
+	defer func() { flagProject, flagJSON = oldProject, oldJSON }()
+	projectFixture(t, "p1")
+
+	for i := 0; i < 2; i++ {
+		if _, err := captureStdout(t, func() error { return runProjectAllow("allow_devices", "emulator-5554") }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	proj, _, err := core.LoadProject("p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(proj.Scope.AllowDevices) != 1 {
+		t.Fatalf("want no duplicate, got %v", proj.Scope.AllowDevices)
+	}
+}
+
+func TestProjectShowMissingProjectErrors(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("USERPROFILE", tmp)
+	t.Setenv("HOME", tmp)
+	oldProject, oldJSON := flagProject, flagJSON
+	flagProject, flagJSON = "does-not-exist", true
+	defer func() { flagProject, flagJSON = oldProject, oldJSON }()
+
+	_, err := captureStdout(t, runProjectShow)
+	ee, ok := err.(*exitErr)
+	if !ok || ee.code != core.ExitUsage {
+		t.Fatalf("want exit %d, got %v", core.ExitUsage, err)
+	}
+}
+
 func TestProjectListEmptyIsNotError(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("USERPROFILE", tmp)
