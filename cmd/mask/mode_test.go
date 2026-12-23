@@ -85,6 +85,26 @@ func TestModePlanTouchesNothingAndMatchesHNotUSB(t *testing.T) {
 	}
 }
 
+// TestModeRunHumanModeShowsVerifyResult covers CONTRACTS §1's "khong tool
+// nao chi ton tai o dang in text" - the tty channel without --json must
+// still show mode_used/rung/verify, not just a bare "ok" line.
+func TestModeRunHumanModeShowsVerifyResult(t *testing.T) {
+	modeProjectFixture(t, 41111)
+	oldProject, oldJSON, oldDevice := flagProject, flagJSON, flagDevice
+	flagProject, flagJSON = "modet", false
+	defer func() { flagProject, flagJSON, flagDevice = oldProject, oldJSON, oldDevice }()
+
+	fake := &fakedevice.Scripted{Respond: func(argv []string) (string, string, error) { return "", "", nil }}
+	out, _ := captureStdout(t, func() error {
+		return runMode(fake, "ssl-unpin", "com.acme.bank", modeOpts{
+			mode: "auto", fridaBin: "true", modulesDir: realModulesDir(t), windowSec: 1,
+		})
+	})
+	if !strings.Contains(out, "module=ssl-unpin") || !strings.Contains(out, "verify=unknown") {
+		t.Fatalf("human-mode output must show module/verify detail, got: %s", out)
+	}
+}
+
 func TestModeMissingFridaPortErrors(t *testing.T) {
 	modeProjectFixture(t, 0)
 	oldProject, oldJSON := flagProject, flagJSON

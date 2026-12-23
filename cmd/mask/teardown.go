@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -150,6 +151,7 @@ func finishTeardown(bus *core.Bus, runID string, reverted []string, fridaKilled 
 		printJSON(env)
 	} else {
 		printHuman(env)
+		fmt.Printf("▶ frida_killed=%v reverted=%v\n", fridaKilled, reverted)
 	}
 	return exit(code)
 }

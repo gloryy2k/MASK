@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -319,6 +320,38 @@ func finishSetup(bus *core.Bus, runID, target string, data map[string]any, start
 		printJSON(env)
 	} else {
 		printHuman(env)
+		printSetupHuman(data)
 	}
 	return exit(code)
+}
+
+// printSetupHuman shows the step results CONTRACTS §1 requires the tty
+// channel to carry on its own (no command may be JSON-only) — printHuman's
+// generic ok/error line alone would hide whether frida/cert/proxy actually
+// came up.
+func printSetupHuman(data map[string]any) {
+	if cap, ok := data["probe"].(device.Capability); ok {
+		fmt.Printf("▶ probe: kind=%s abi=%v android_api=%v\n", cap.Kind, cap.ABI.Value, cap.AndroidAPI.Value)
+	}
+	if frida, ok := data["frida"].(map[string]any); ok {
+		fmt.Printf("▶ frida: version=%v abi=%v running=%v port=%v\n", frida["version"], frida["abi"], frida["running"], frida["port"])
+		if note, ok := frida["note"].(string); ok && note != "" {
+			fmt.Printf("  note: %s\n", note)
+		}
+	}
+	if cert, ok := data["cert"].(map[string]any); ok {
+		fmt.Printf("▶ cert: method=%v installed=%v verified=%v hash=%v\n", cert["method"], cert["installed"], cert["verified"], cert["hash"])
+		if note, ok := cert["note"].(string); ok && note != "" {
+			fmt.Printf("  note: %s\n", note)
+		}
+		if errMsg, ok := cert["error"].(string); ok && errMsg != "" {
+			fmt.Printf("  error: %s\n", errMsg)
+		}
+	}
+	if proxy, ok := data["proxy"].(map[string]any); ok {
+		fmt.Printf("▶ proxy: addr=%v on=%v\n", proxy["addr"], proxy["on"])
+		if note, ok := proxy["note"].(string); ok && note != "" {
+			fmt.Printf("  note: %s\n", note)
+		}
+	}
 }

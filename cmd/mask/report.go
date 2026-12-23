@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -47,6 +49,8 @@ func runReport(pkg, format string) error {
 			printJSON(env)
 		} else {
 			printHuman(env)
+			b, _ := json.MarshalIndent(rep, "", "  ")
+			fmt.Println(string(b))
 		}
 		return exit(core.ExitOK)
 
@@ -69,6 +73,7 @@ func runReport(pkg, format string) error {
 			printJSON(env)
 		} else {
 			printHuman(env)
+			fmt.Printf("▶ written: %s\n", path)
 		}
 		return exit(core.ExitOK)
 

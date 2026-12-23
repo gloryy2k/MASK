@@ -172,8 +172,23 @@ func runProfile(ex device.Executor, pkg string, o runOpts) error {
 		printJSON(env)
 	} else {
 		printHuman(env)
+		fmt.Printf("▶ profile: %s\n", profile.Profile)
+		for _, m := range modulesOut {
+			v, _ := m["verify"].(verify.Output)
+			fmt.Printf("▶ module=%v mode_used=%v rung=%v verify=%s(%s)\n", m["module"], m["mode_used"], m["rung"], v.Overall, v.Confidence)
+		}
+		flows, _ := data["flows"].(map[string]any)
+		fmt.Printf("▶ flows: count=%v decrypted=%v hosts=%v\n", flows["count"], flows["decrypted"], flows["hosts"])
+		printFindingsHuman(findings)
 	}
 	return exit(worstCode)
+}
+
+func printFindingsHuman(findings []mastg.Finding) {
+	fmt.Printf("▶ findings: %d\n", len(findings))
+	for _, f := range findings {
+		fmt.Printf("  - %s %s/%s host=%s\n", f.MastgTest, f.Status, f.Confidence, f.Host)
+	}
 }
 
 // findingFor turns a module's dynamic verify result into a MASTG finding

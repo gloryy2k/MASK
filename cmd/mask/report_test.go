@@ -65,6 +65,34 @@ func TestReportJSONThenMarkdownThenHTML(t *testing.T) {
 	}
 }
 
+func TestReportHumanModeShowsContent(t *testing.T) {
+	dir := setupProjectFixture(t)
+	oldProject, oldJSON := flagProject, flagJSON
+	flagProject, flagJSON = "t1", false
+	defer func() { flagProject, flagJSON = oldProject, oldJSON }()
+
+	f, _ := mastg.NewFinding("MASTG-TEST-0242", "f-0001", "fail", "medium", "agent")
+	if err := core.AppendFindings(dir, []mastg.Finding{f}); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := captureStdout(t, func() error { return runReport("com.acme.bank", "json") })
+	if err != nil {
+		t.Fatalf("report json failed: %v, out=%s", err, out)
+	}
+	if !strings.Contains(out, "f-0001") {
+		t.Fatalf("human-mode --format json must still print the report body, got: %s", out)
+	}
+
+	out, err = captureStdout(t, func() error { return runReport("com.acme.bank", "md") })
+	if err != nil {
+		t.Fatalf("report md failed: %v, out=%s", err, out)
+	}
+	if !strings.Contains(out, "report.md") {
+		t.Fatalf("human-mode --format md must print the written path, got: %s", out)
+	}
+}
+
 func TestReportBadFormat(t *testing.T) {
 	setupProjectFixture(t)
 	oldProject, oldJSON := flagProject, flagJSON

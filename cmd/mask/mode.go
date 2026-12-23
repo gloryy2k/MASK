@@ -184,6 +184,8 @@ func runMode(ex device.Executor, moduleName, pkg string, o modeOpts) error {
 		printJSON(env)
 	} else {
 		printHuman(env)
+		fmt.Printf("▶ module=%s mode_used=%s rung=%d verify=%s(%s)\n",
+			mod.Module, result.ModeUsed, result.Rung, result.Verify.Overall, result.Verify.Confidence)
 	}
 	return exit(code)
 }
