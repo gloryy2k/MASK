@@ -78,8 +78,8 @@ nghiệm thu để biết chính xác còn thiếu gì.
 
 ## License
 
-Code trong `cmd/`, `internal/` là của dự án. Thư mục `modules/ssl-unpin/modes/`
-vendor script từ
+Tool cá nhân, không phát hành — không có license riêng cho repo. Thư mục
+`modules/ssl-unpin/modes/` vendor script từ
 [httptoolkit/frida-interception-and-unpinning](https://github.com/httptoolkit/frida-interception-and-unpinning)
 (**AGPL-3.0-or-later** — xem `modules/ssl-unpin/modes/NOTICE.md`), hash-pinned
-trong `module.yaml`. License tổng thể cho repo chưa chốt.
+trong `module.yaml`; license đó vẫn áp dụng riêng cho phần script vendor đó.
