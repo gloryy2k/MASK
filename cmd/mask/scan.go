@@ -59,19 +59,13 @@ func pullApk(ctx context.Context, ex device.Executor, serial, remote, destDir st
 }
 
 func runScan(ex device.Executor, pkg string) error {
-	if flagProject == "" {
-		return emit("scan", nil, nil, &core.Error{Code: "scan.missing_project", Msg: "--project bat buoc", Where: "scan"}, core.ExitUsage)
+	proj, dir, errResult := requireProject("scan")
+	if errResult != nil {
+		return errResult
 	}
-	proj, dir, err := core.LoadProject(flagProject)
-	if err != nil {
-		return emit("scan", nil, nil, &core.Error{Code: "scan.project_not_found", Msg: err.Error(), Where: "scan"}, core.ExitUsage)
-	}
-	serial := flagDevice
-	if serial == "" {
-		serial = proj.Device
-	}
-	if serial == "" {
-		return emit("scan", nil, nil, &core.Error{Code: "scan.missing_device", Msg: "--device bat buoc", Where: "scan"}, core.ExitUsage)
+	serial, errResult := requireDevice("scan", proj)
+	if errResult != nil {
+		return errResult
 	}
 
 	ctx := context.Background()

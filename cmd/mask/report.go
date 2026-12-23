@@ -25,12 +25,9 @@ func newReportCmd() *cobra.Command {
 }
 
 func runReport(pkg, format string) error {
-	if flagProject == "" {
-		return emit("report", nil, nil, &core.Error{Code: "report.missing_project", Msg: "--project bat buoc", Where: "report"}, core.ExitUsage)
-	}
-	proj, dir, err := core.LoadProject(flagProject)
-	if err != nil {
-		return emit("report", nil, nil, &core.Error{Code: "report.project_not_found", Msg: err.Error(), Where: "report"}, core.ExitUsage)
+	proj, dir, errResult := requireProject("report")
+	if errResult != nil {
+		return errResult
 	}
 	findings, err := core.LoadFindings(dir)
 	if err != nil {

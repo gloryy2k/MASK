@@ -89,19 +89,13 @@ func setupSteps(serial string, o setupOpts, hash string, port int) []core.StepFu
 }
 
 func runSetup(ex device.Executor, o setupOpts) error {
-	if flagProject == "" {
-		return emit("setup", nil, nil, &core.Error{Code: "setup.missing_project", Msg: "--project bat buoc (chay 'mask init' truoc)", Where: "setup"}, core.ExitUsage)
+	proj, dir, errResult := requireProject("setup")
+	if errResult != nil {
+		return errResult
 	}
-	proj, dir, err := core.LoadProject(flagProject)
-	if err != nil {
-		return emit("setup", nil, nil, &core.Error{Code: "setup.project_not_found", Msg: err.Error(), Where: "setup"}, core.ExitUsage)
-	}
-	serial := flagDevice
-	if serial == "" {
-		serial = proj.Device
-	}
-	if serial == "" {
-		return emit("setup", nil, nil, &core.Error{Code: "setup.missing_device", Msg: "--device bat buoc (hoac dat trong project.yaml)", Where: "setup"}, core.ExitUsage)
+	serial, errResult := requireDevice("setup", proj)
+	if errResult != nil {
+		return errResult
 	}
 
 	ctx := context.Background()

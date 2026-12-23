@@ -75,19 +75,13 @@ func flowSummary(path string) map[string]any {
 }
 
 func runProfile(ex device.Executor, pkg string, o runOpts) error {
-	if flagProject == "" {
-		return emit("run", nil, nil, &core.Error{Code: "run.missing_project", Msg: "--project bat buoc", Where: "run"}, core.ExitUsage)
+	proj, dir, errResult := requireProject("run")
+	if errResult != nil {
+		return errResult
 	}
-	proj, dir, err := core.LoadProject(flagProject)
-	if err != nil {
-		return emit("run", nil, nil, &core.Error{Code: "run.project_not_found", Msg: err.Error(), Where: "run"}, core.ExitUsage)
-	}
-	serial := flagDevice
-	if serial == "" {
-		serial = proj.Device
-	}
-	if serial == "" {
-		return emit("run", nil, nil, &core.Error{Code: "run.missing_device", Msg: "--device bat buoc", Where: "run"}, core.ExitUsage)
+	serial, errResult := requireDevice("run", proj)
+	if errResult != nil {
+		return errResult
 	}
 	if proj.LastSetup.FridaPort == 0 {
 		return emit("run", nil, nil, &core.Error{

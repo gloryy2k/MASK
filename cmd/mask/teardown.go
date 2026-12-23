@@ -35,19 +35,13 @@ func newTeardownCmd() *cobra.Command {
 }
 
 func runTeardown(ex device.Executor, o teardownOpts) error {
-	if flagProject == "" {
-		return emit("teardown", nil, nil, &core.Error{Code: "teardown.missing_project", Msg: "--project bat buoc", Where: "teardown"}, core.ExitUsage)
+	proj, dir, errResult := requireProject("teardown")
+	if errResult != nil {
+		return errResult
 	}
-	proj, dir, err := core.LoadProject(flagProject)
-	if err != nil {
-		return emit("teardown", nil, nil, &core.Error{Code: "teardown.project_not_found", Msg: err.Error(), Where: "teardown"}, core.ExitUsage)
-	}
-	serial := flagDevice
-	if serial == "" {
-		serial = proj.Device
-	}
-	if serial == "" {
-		return emit("teardown", nil, nil, &core.Error{Code: "teardown.missing_device", Msg: "--device bat buoc (hoac dat trong project.yaml)", Where: "teardown"}, core.ExitUsage)
+	serial, errResult := requireDevice("teardown", proj)
+	if errResult != nil {
+		return errResult
 	}
 
 	audit, err := core.OpenAudit(dir)

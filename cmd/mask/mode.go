@@ -119,19 +119,13 @@ func observeFromFlowLog(bus *core.Bus, runID, project, path string, hosts []stri
 }
 
 func runMode(ex device.Executor, moduleName, pkg string, o modeOpts) error {
-	if flagProject == "" {
-		return emit("mode", nil, nil, &core.Error{Code: "mode.missing_project", Msg: "--project bat buoc", Where: "mode"}, core.ExitUsage)
+	proj, dir, errResult := requireProject("mode")
+	if errResult != nil {
+		return errResult
 	}
-	proj, dir, err := core.LoadProject(flagProject)
-	if err != nil {
-		return emit("mode", nil, nil, &core.Error{Code: "mode.project_not_found", Msg: err.Error(), Where: "mode"}, core.ExitUsage)
-	}
-	serial := flagDevice
-	if serial == "" {
-		serial = proj.Device
-	}
-	if serial == "" {
-		return emit("mode", nil, nil, &core.Error{Code: "mode.missing_device", Msg: "--device bat buoc", Where: "mode"}, core.ExitUsage)
+	serial, errResult := requireDevice("mode", proj)
+	if errResult != nil {
+		return errResult
 	}
 	if proj.LastSetup.FridaPort == 0 {
 		return emit("mode", nil, nil, &core.Error{
