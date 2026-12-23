@@ -12,14 +12,15 @@ var (
 	colWarn   = lipgloss.Color("221") // yellow — warn / partial
 	colBad    = lipgloss.Color("203") // red — fail / error / denied
 
-	styleBase  = lipgloss.NewStyle().Foreground(colBase)
-	styleMuted = lipgloss.NewStyle().Foreground(colMuted)
-	styleBold  = lipgloss.NewStyle().Bold(true)
-	styleGood  = lipgloss.NewStyle().Foreground(colGood)
-	styleWarn  = lipgloss.NewStyle().Foreground(colWarn)
-	styleBad   = lipgloss.NewStyle().Foreground(colBad)
-	styleTab   = lipgloss.NewStyle().Foreground(colMuted).Padding(0, 1)
-	styleTabOn = lipgloss.NewStyle().Foreground(colAccent).Bold(true).Padding(0, 1).Underline(true)
+	styleBase   = lipgloss.NewStyle().Foreground(colBase)
+	styleMuted  = lipgloss.NewStyle().Foreground(colMuted)
+	styleBold   = lipgloss.NewStyle().Bold(true)
+	styleGood   = lipgloss.NewStyle().Foreground(colGood)
+	styleWarn   = lipgloss.NewStyle().Foreground(colWarn)
+	styleBad    = lipgloss.NewStyle().Foreground(colBad)
+	styleTab    = lipgloss.NewStyle().Foreground(colMuted).Padding(0, 1)
+	styleTabOn  = lipgloss.NewStyle().Foreground(colAccent).Bold(true).Padding(0, 1).Underline(true)
+	styleHeader = lipgloss.NewStyle().Foreground(colAccent).Bold(true)
 
 	styleScopeBar = lipgloss.NewStyle().
 			Foreground(lipgloss.Color("0")).

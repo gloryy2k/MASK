@@ -79,7 +79,7 @@ func runServe(useTui bool) error {
 		}
 		mcpInfo := fmt.Sprintf("http://%s/  (header: Authorization: Bearer %s)", mcpAddr, mcpToken)
 		m := tui.New(device.RealExecutor{}, proj.Name, proj, dir, nil, binPath).Attach(d.Bus.Subscribe(), d.Resolve, mcpInfo)
-		if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
+		if _, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run(); err != nil {
 			return emit(command, nil, nil, &core.Error{Code: command + ".tui_failed", Msg: err.Error(), Where: command}, core.ExitGeneral)
 		}
 		return exit(core.ExitOK)

@@ -76,7 +76,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case busEventMsg:
 		return m.handleBusEvent(msg.ev)
+
+	case tea.MouseMsg:
+		return m.handleMouse(msg)
 	}
+	return m, nil
+}
+
+// moveSelection is the one place ↑/↓ and the mouse wheel move the cursor -
+// whichever list is focused (Actions sidebar's commands, or the active
+// tab's own list).
+func (m Model) moveSelection(delta int) (tea.Model, tea.Cmd) {
+	if m.focus == focusActions {
+		m.actionIdx = clamp(m.actionIdx+delta, 0, len(actionSpecs)-1)
+		return m, nil
+	}
+	m.selected = clamp(m.selected+delta, 0, m.activeListLen()-1)
 	return m, nil
 }
 
@@ -165,19 +180,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.focus = focusMain
 		return m, nil
 	case key.Matches(msg, Keys.Down):
-		if m.focus == focusActions {
-			m.actionIdx = clamp(m.actionIdx+1, 0, len(actionSpecs)-1)
-			return m, nil
-		}
-		m.selected = clamp(m.selected+1, 0, m.activeListLen()-1)
-		return m, nil
+		return m.moveSelection(1)
 	case key.Matches(msg, Keys.Up):
-		if m.focus == focusActions {
-			m.actionIdx = clamp(m.actionIdx-1, 0, len(actionSpecs)-1)
-			return m, nil
-		}
-		m.selected = clamp(m.selected-1, 0, m.activeListLen()-1)
-		return m, nil
+		return m.moveSelection(-1)
 	case key.Matches(msg, Keys.Enter):
 		if m.focus == focusActions {
 			return m.enterSelectedAction()

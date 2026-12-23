@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/glory/mask/internal/device"
 )
 
 func (m Model) View() string {
@@ -24,35 +26,16 @@ func (m Model) View() string {
 
 	scope := m.renderScopeBar()
 	status := m.renderStatusBar()
-	bodyHeight := m.height - lipgloss.Height(scope) - lipgloss.Height(status)
-	if bodyHeight < 1 {
-		bodyHeight = 1
-	}
+	g := m.geometry()
 
-	devicesWidth := 22
-	if m.width < 60 {
-		devicesWidth = 0
-	}
-	actionsWidth := 26
-	if m.width < 100 || m.resolve != nil {
-		actionsWidth = 0
-	}
-	mainWidth := m.width - devicesWidth - actionsWidth
-	if devicesWidth > 0 {
-		mainWidth -= 1 // gutter
-	}
-	if actionsWidth > 0 {
-		mainWidth -= 1 // gutter
-	}
-
-	main := m.renderMain(mainWidth, bodyHeight)
+	main := m.renderMain(g.mainWidth, g.bodyHeight)
 	panels := []string{main}
-	if actionsWidth > 0 {
-		panels = append(panels, " ", m.renderActionsPanel(actionsWidth, bodyHeight))
+	if g.actionsWidth > 0 {
+		panels = append(panels, " ", m.renderActionsPanel(g.actionsWidth, g.bodyHeight))
 	}
 	body := lipgloss.JoinHorizontal(lipgloss.Top, panels...)
-	if devicesWidth > 0 {
-		sidebar := m.renderDevices(devicesWidth, bodyHeight)
+	if g.devicesWidth > 0 {
+		sidebar := m.renderDevices(g.devicesWidth, g.bodyHeight)
 		body = lipgloss.JoinHorizontal(lipgloss.Top, sidebar, " ", body)
 	}
 
@@ -84,7 +67,7 @@ func (m Model) renderScopeBar() string {
 func (m Model) renderDevices(w, h int) string {
 	style := stylePanel.Width(w - 2).Height(h - 2)
 	var b strings.Builder
-	b.WriteString(styleBold.Render("DEVICES"))
+	b.WriteString(styleHeader.Render("DEVICES"))
 	b.WriteString("\n")
 	if m.loadingDev {
 		b.WriteString(styleMuted.Render("đang probe..."))
@@ -94,14 +77,57 @@ func (m Model) renderDevices(w, h int) string {
 		b.WriteString(styleMuted.Render("không có device (adb devices)"))
 	} else {
 		for _, d := range m.devices {
-			line := fmt.Sprintf("▸ %s", d.Serial)
-			b.WriteString(truncateW(line, w-4))
+			b.WriteString(truncateW(fmt.Sprintf("▸ %s", d.Serial), w-4))
 			b.WriteString("\n")
-			b.WriteString(styleMuted.Render(fmt.Sprintf("  %s/%v", d.Kind, d.ABI.Value)))
+			b.WriteString(styleMuted.Render(truncateW(fmt.Sprintf("  %s/%s api%s", d.Kind, sigValue(d.ABI), sigValue(d.AndroidAPI)), w-4)))
+			b.WriteString("\n")
+			b.WriteString(truncateW("  "+signalLine("root", d.Root), w-4))
+			b.WriteString("\n")
+			b.WriteString(truncateW("  "+signalLine("zygisk", d.Zygisk), w-4))
 			b.WriteString("\n")
 		}
 	}
+	if m.project != nil {
+		b.WriteString("\n")
+		b.WriteString(styleHeader.Render("SETUP"))
+		b.WriteString("\n")
+		b.WriteString(truncateW(presenceLine("cert", m.project.LastSetup.CertHash), w-4))
+		b.WriteString("\n")
+		b.WriteString(truncateW(presenceLine("proxy", m.project.LastSetup.ProxyAddr), w-4))
+	}
 	return style.Render(b.String())
+}
+
+// sigValue renders a device.Signal's value as text — "?" for a probe that
+// came back unknown (CONTRACTS §4: degrade independently, never guess).
+func sigValue(s device.Signal) string {
+	if s.Value == nil {
+		return "?"
+	}
+	return fmt.Sprintf("%v", s.Value)
+}
+
+// signalLine renders one device.Capability probe (internal/device/
+// capability.go) as "label: value", colored by what the value means —
+// never color-only (statusStyle's own rule): the label text carries the
+// meaning too, color is just emphasis.
+func signalLine(label string, s device.Signal) string {
+	val := sigValue(s)
+	st := styleGood
+	if s.Value == nil || val == "none" || val == "off" {
+		st = styleWarn
+	}
+	return label + ": " + st.Render(val)
+}
+
+// presenceLine shows whether `mask setup` last recorded this as installed
+// (core.ProjectConfig.LastSetup) — empty means never set up, or reverted by
+// a later `mask teardown`.
+func presenceLine(label, value string) string {
+	if value == "" {
+		return label + ": " + styleMuted.Render("chưa cài")
+	}
+	return label + ": " + styleGood.Render(value)
 }
 
 func (m Model) renderMain(w, h int) string {
@@ -289,7 +315,7 @@ func (m Model) renderActionsPanel(w, h int) string {
 	}
 	style = style.Width(w - 2).Height(h - 2)
 	var b strings.Builder
-	b.WriteString(styleBold.Render("ACTIONS"))
+	b.WriteString(styleHeader.Render("ACTIONS"))
 	b.WriteString("\n")
 	if m.lastRun != "" {
 		runStyle := styleGood
@@ -367,9 +393,9 @@ func (m Model) renderActionFlow(w int) string {
 }
 
 func (m Model) renderStatusBar() string {
-	hints := "↑/↓ chọn  Tab chuyển  l actions  r làm mới  ? trợ giúp  q thoát"
+	hints := "↑/↓/click/cuộn chọn  Tab/click chuyển  l actions  r làm mới  ? trợ giúp  q thoát"
 	if m.resolve != nil {
-		hints = "↑/↓ chọn  Tab chuyển  r làm mới  ? trợ giúp  q thoát"
+		hints = "↑/↓/click/cuộn chọn  Tab/click chuyển  r làm mới  ? trợ giúp  q thoát"
 	}
 	switch m.actionStage {
 	case stageInput:
@@ -392,6 +418,7 @@ func (m Model) renderHelp() string {
 		"",
 		"↑/k, ↓/j   di chuyển trong danh sách đang xem",
 		"Tab        chuyển giữa các tab",
+		"chuột      click 1 tab để chuyển, click 1 dòng để chọn, cuộn để di chuyển",
 		"r          làm mới devices + log + findings",
 		"?          đóng/mở màn hình này",
 		"q, ctrl+c  thoát",

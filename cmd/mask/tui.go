@@ -46,7 +46,7 @@ func runTui() error {
 	}
 
 	m := tui.New(device.RealExecutor{}, flagProject, proj, dir, projErr, binPath)
-	p := tea.NewProgram(m, tea.WithAltScreen())
+	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	if _, err := p.Run(); err != nil {
 		return emit("tui", nil, nil, &core.Error{Code: "tui.run_failed", Msg: err.Error(), Where: "tui"}, core.ExitGeneral)
 	}
