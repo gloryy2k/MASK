@@ -59,6 +59,9 @@ func TestSubmitGatedActionReturnsPendingWithApprovalID(t *testing.T) {
 	if res.ApprovalID == "" {
 		t.Fatal("want a non-empty approval_id")
 	}
+	if status, found := waitForCheckApproval(t, d, res.ApprovalID); !found || status != "pending" {
+		t.Fatalf("want status=pending before Resolve, got status=%q found=%v", status, found)
+	}
 	select {
 	case <-ran:
 		t.Fatal("Run must not execute before Resolve")
@@ -73,6 +76,35 @@ func TestSubmitGatedActionReturnsPendingWithApprovalID(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Run should execute shortly after Resolve(allow)")
 	}
+	if status, found := waitForStatus(t, d, res.ApprovalID, "allow"); !found || status != "allow" {
+		t.Fatalf("want status=allow after Resolve, got status=%q found=%v", status, found)
+	}
+}
+
+func TestCheckApprovalUnknownIDNotFound(t *testing.T) {
+	d := testDaemon(t)
+	if _, found := d.CheckApproval("not-a-real-id"); found {
+		t.Fatal("want found=false for an unknown approval_id")
+	}
+}
+
+// waitForCheckApproval/waitForStatus poll CheckApproval briefly: the ledger
+// updates from its own Bus subscription, asynchronously from Submit/Resolve
+// returning.
+func waitForCheckApproval(t *testing.T, d *Daemon, id string) (string, bool) {
+	return waitForStatus(t, d, id, "pending")
+}
+
+func waitForStatus(t *testing.T, d *Daemon, id, want string) (string, bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if status, found := d.CheckApproval(id); found && status == want {
+			return status, found
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return d.CheckApproval(id)
 }
 
 func TestResolveDenyBlocksRun(t *testing.T) {

@@ -29,7 +29,9 @@ type Daemon struct {
 	approver *asyncApprover
 	submitMu sync.Mutex // serializes the short correlate-the-approval_id phase of Submit, not a.Run()
 
+	ledger    *approvalLedger
 	auditFile *os.File
+	cancel    context.CancelFunc
 }
 
 // New builds a Daemon for proj, opening (and keeping open for the process's
@@ -44,12 +46,24 @@ func New(proj *core.ProjectConfig, projectDir string) (*Daemon, error) {
 	gate := core.NewGate(bus, approver, &proj.Scope)
 	state := &core.State{Project: proj.Name, Device: proj.Device}
 	queue := core.NewQueue(state)
-	return &Daemon{Project: proj, Bus: bus, Gate: gate, Queue: queue, approver: approver, auditFile: auditFile}, nil
+	ctx, cancel := context.WithCancel(context.Background())
+	d := &Daemon{Project: proj, Bus: bus, Gate: gate, Queue: queue, approver: approver, ledger: newApprovalLedger(), auditFile: auditFile, cancel: cancel}
+	ledgerSub := bus.Subscribe() // synchronous: must be registered before New returns, see watch's doc comment
+	go d.ledger.watch(ctx, bus, ledgerSub)
+	return d, nil
 }
 
-// Close releases what New opened.
+// Close releases what New opened and stops the ledger's bus subscription.
 func (d *Daemon) Close() error {
+	d.cancel()
 	return d.auditFile.Close()
+}
+
+// CheckApproval answers `mask_check_approval` (CONTRACTS §6 MCP v1.x poll
+// pattern): "pending" while awaiting a human decision, "allow"/"deny" once
+// resolved, or found=false for an approval_id this daemon never saw.
+func (d *Daemon) CheckApproval(approvalID string) (status string, found bool) {
+	return d.ledger.status(approvalID)
 }
 
 // SubmitResult is what Submit returns immediately - it never blocks for a
@@ -61,31 +75,62 @@ type SubmitResult struct {
 	Err        error  // set only when !Pending: the already-known outcome (nil, or core.ErrDenied, or action.Run's own error)
 }
 
-// Submit runs action through the Gate in its own goroutine and returns as
-// soon as the outcome is known *or* an approval_id has been assigned -
-// whichever happens first. A non-gated action (or one already resolved
-// before this function notices) returns with Pending=false right away; a
-// gated action returns Pending=true almost immediately, long before a human
-// resolves it - the goroutine keeps running and completes action.Run() in
-// the background once Resolve is called.
+// Submit runs action through the Gate and returns as soon as the outcome is
+// known *or* an approval_id has been assigned - whichever happens first. A
+// non-gated action (or one already resolved before this function notices)
+// returns with Pending=false right away; a gated action returns Pending=true
+// almost immediately, long before a human resolves it - the Gate keeps
+// running in the background and completes action.Run() once Resolve is
+// called.
 func (d *Daemon) Submit(ctx context.Context, action core.GatedAction) SubmitResult {
+	_, _, pendingID, err := d.runAsync(ctx, func() (*core.Envelope, int, error) {
+		return nil, 0, d.Gate.Execute(ctx, action)
+	})
+	if pendingID != "" {
+		return SubmitResult{Pending: true, ApprovalID: pendingID}
+	}
+	return SubmitResult{Err: err}
+}
+
+// SubmitFunc runs fn - which may call Gate.Execute any number of times, e.g.
+// a composite multi-step CLI command - and returns as soon as fn completes
+// *or* the FIRST approval.requested event fires, whichever happens first.
+//
+// shortcut: only fn's FIRST gated step is visible to the caller as a
+// pending_approval id. If fn has further gated steps after that one
+// resolves, there is currently no way for a remote (MCP) caller to learn
+// about them until it calls the tool again - which re-runs fn from the
+// start, redoing already-completed steps. Fine for a single-gated-step
+// command; upgrade (make fn resumable/step-addressable) before exposing a
+// command whose normal use has more than one gated step back-to-back.
+func (d *Daemon) SubmitFunc(ctx context.Context, fn func() (*core.Envelope, int, error)) (env *core.Envelope, code int, pendingApprovalID string) {
+	env, code, pendingApprovalID, _ = d.runAsync(ctx, fn)
+	return env, code, pendingApprovalID
+}
+
+func (d *Daemon) runAsync(ctx context.Context, fn func() (*core.Envelope, int, error)) (env *core.Envelope, code int, pendingApprovalID string, err error) {
 	d.submitMu.Lock()
 	sub := d.Bus.Subscribe()
 	defer d.Bus.Unsubscribe(sub)
 
-	done := make(chan error, 1)
-	go func() { done <- d.Gate.Execute(ctx, action) }()
+	type result struct {
+		env  *core.Envelope
+		code int
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() { e, c, er := fn(); done <- result{e, c, er} }()
 
 	for {
 		select {
-		case err := <-done:
+		case r := <-done:
 			d.submitMu.Unlock()
-			return SubmitResult{Err: err}
+			return r.env, r.code, "", r.err
 		case ev := <-sub:
 			if ev.Type == "approval.requested" {
 				id, _ := ev.Fields["approval_id"].(string)
 				d.submitMu.Unlock()
-				return SubmitResult{Pending: true, ApprovalID: id}
+				return nil, 0, id, nil
 			}
 		}
 	}

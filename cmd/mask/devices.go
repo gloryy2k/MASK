@@ -22,43 +22,55 @@ func newDevicesCmd() *cobra.Command {
 }
 
 func runDevices() error {
-	ctx := context.Background()
-	ex := device.RealExecutor{}
+	env, caps, code := devicesCore(context.Background(), device.RealExecutor{}, flagDevice)
+	if flagJSON {
+		printJSON(env)
+	} else if code == core.ExitOK {
+		printDevicesHuman(caps)
+	} else {
+		printHuman(env)
+	}
+	return exit(code)
+}
 
+// devicesCore is runDevices' actual logic, taking its Executor/filter as
+// parameters instead of reading device.RealExecutor{}/flagDevice directly,
+// so the MCP mask_devices tool (internal/mcpserver) can call it too and get
+// the envelope (and typed caps) back as data instead of it being printed to
+// stdout.
+func devicesCore(ctx context.Context, ex device.Executor, filterSerial string) (*core.Envelope, []device.Capability, int) {
 	serials, err := device.ListSerials(ctx, ex)
 	if err != nil {
-		return emit("devices", nil, nil, &core.Error{
+		env := core.NewEnvelope("devices", nil, nil)
+		env.Fail(&core.Error{
 			Code: "devices.adb_failed", Msg: err.Error(), Where: "devices",
 			Hint: "kiem tra adb co trong PATH va adb server dang chay (adb start-server)",
-		}, core.ExitDevice)
+		})
+		return env, nil, core.ExitDevice
 	}
-	if flagDevice != "" {
+	if filterSerial != "" {
 		filtered := serials[:0]
 		for _, s := range serials {
-			if s == flagDevice {
+			if s == filterSerial {
 				filtered = append(filtered, s)
 			}
 		}
 		serials = filtered
 	}
 	if len(serials) == 0 {
-		return emit("devices", nil, map[string]any{"devices": []device.Capability{}}, &core.Error{
+		env := core.NewEnvelope("devices", nil, map[string]any{"devices": []device.Capability{}})
+		env.Fail(&core.Error{
 			Code: "devices.none_found", Msg: "khong thay device nao qua adb", Where: "devices",
 			Hint: "cam dien thoai/bat emulator roi kiem tra bang 'adb devices'",
-		}, core.ExitDevice)
+		})
+		return env, nil, core.ExitDevice
 	}
 
 	caps := make([]device.Capability, 0, len(serials))
 	for _, s := range serials {
 		caps = append(caps, device.Probe(ctx, ex, s))
 	}
-
-	if flagJSON {
-		printJSON(core.NewEnvelope("devices", nil, map[string]any{"devices": caps}))
-	} else {
-		printDevicesHuman(caps)
-	}
-	return exit(core.ExitOK)
+	return core.NewEnvelope("devices", nil, map[string]any{"devices": caps}), caps, core.ExitOK
 }
 
 func printDevicesHuman(caps []device.Capability) {
