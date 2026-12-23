@@ -16,7 +16,7 @@ func (m Model) View() string {
 	}
 	if m.width < minWidth || m.height < minHeight {
 		return lipgloss.NewStyle().Padding(1, 2).Render(fmt.Sprintf(
-			"terminal qua nho (%dx%d) — can toi thieu %dx%d", m.width, m.height, minWidth, minHeight))
+			"terminal quá nhỏ (%dx%d) — cần tối thiểu %dx%d", m.width, m.height, minWidth, minHeight))
 	}
 	if m.showHelp {
 		return m.renderHelp()
@@ -29,22 +29,31 @@ func (m Model) View() string {
 		bodyHeight = 1
 	}
 
-	sidebarWidth := 22
+	devicesWidth := 22
 	if m.width < 60 {
-		sidebarWidth = 0
+		devicesWidth = 0
 	}
-	mainWidth := m.width - sidebarWidth
-	if sidebarWidth > 0 {
+	actionsWidth := 26
+	if m.width < 100 {
+		actionsWidth = 0
+	}
+	mainWidth := m.width - devicesWidth - actionsWidth
+	if devicesWidth > 0 {
+		mainWidth -= 1 // gutter
+	}
+	if actionsWidth > 0 {
 		mainWidth -= 1 // gutter
 	}
 
 	main := m.renderMain(mainWidth, bodyHeight)
-	var body string
-	if sidebarWidth > 0 {
-		sidebar := m.renderDevices(sidebarWidth, bodyHeight)
-		body = lipgloss.JoinHorizontal(lipgloss.Top, sidebar, " ", main)
-	} else {
-		body = main
+	panels := []string{main}
+	if actionsWidth > 0 {
+		panels = append(panels, " ", m.renderActionsPanel(actionsWidth, bodyHeight))
+	}
+	body := lipgloss.JoinHorizontal(lipgloss.Top, panels...)
+	if devicesWidth > 0 {
+		sidebar := m.renderDevices(devicesWidth, bodyHeight)
+		body = lipgloss.JoinHorizontal(lipgloss.Top, sidebar, " ", body)
 	}
 
 	return lipgloss.JoinVertical(lipgloss.Left, scope, body, status)
@@ -52,9 +61,9 @@ func (m Model) View() string {
 
 func (m Model) renderScopeBar() string {
 	if m.project == nil {
-		msg := "khong co project (--project <name>); 'mask init' truoc"
+		msg := "không có project (--project <name>); 'mask init' trước"
 		if m.projectErr != "" {
-			msg = "project loi: " + m.projectErr
+			msg = "project lỗi: " + m.projectErr
 		}
 		return styleScopeBar.Width(m.width).Render("mask — " + msg)
 	}
@@ -78,11 +87,11 @@ func (m Model) renderDevices(w, h int) string {
 	b.WriteString(styleBold.Render("DEVICES"))
 	b.WriteString("\n")
 	if m.loadingDev {
-		b.WriteString(styleMuted.Render("dang probe..."))
+		b.WriteString(styleMuted.Render("đang probe..."))
 	} else if m.devicesErr != "" {
 		b.WriteString(styleBad.Render("✗ " + truncateW(m.devicesErr, w-4)))
 	} else if len(m.devices) == 0 {
-		b.WriteString(styleMuted.Render("khong co device (adb devices)"))
+		b.WriteString(styleMuted.Render("không có device (adb devices)"))
 	} else {
 		for _, d := range m.devices {
 			line := fmt.Sprintf("▸ %s", d.Serial)
@@ -96,11 +105,21 @@ func (m Model) renderDevices(w, h int) string {
 }
 
 func (m Model) renderMain(w, h int) string {
-	style := stylePanelActive.Width(w - 2).Height(h - 2)
+	active := m.focus == focusMain
+	style := stylePanel
+	if active {
+		style = stylePanelActive
+	}
+	style = style.Width(w - 2).Height(h - 2)
 	var b strings.Builder
+
+	if m.actionStage != stageList {
+		b.WriteString(m.renderActionFlow(w - 4))
+		return style.Render(b.String())
+	}
+
 	b.WriteString(m.renderTabs())
 	b.WriteString("\n\n")
-
 	switch m.activeTab {
 	case tabFindings:
 		b.WriteString(m.renderFindings(w - 4))
@@ -127,13 +146,13 @@ func (m Model) renderTabs() string {
 
 func (m Model) renderLog(w int) string {
 	if m.projectDir == "" {
-		return styleMuted.Render("khong co project — khong doc duoc audit.log")
+		return styleMuted.Render("không có project — không đọc được audit.log")
 	}
 	if m.logErr != "" {
 		return styleBad.Render("✗ " + m.logErr)
 	}
 	if len(m.logLines) == 0 {
-		return styleMuted.Render("audit.log rong (chua chay lenh nao cham project nay)")
+		return styleMuted.Render("audit.log rỗng (chưa chạy lệnh nào chạm project này)")
 	}
 	var b strings.Builder
 	for i, l := range m.logLines {
@@ -154,14 +173,14 @@ func (m Model) renderLog(w int) string {
 // stays in `sample`, which this tab never reads).
 func (m Model) renderTraffic(w int) string {
 	if m.projectDir == "" {
-		return styleMuted.Render("khong co project — khong doc duoc audit.log")
+		return styleMuted.Render("không có project — không đọc được audit.log")
 	}
 	if m.logErr != "" {
 		return styleBad.Render("✗ " + m.logErr)
 	}
 	flows := m.trafficLines()
 	if len(flows) == 0 {
-		return styleMuted.Render("chua co flow nao (chay 'mask run'/'mask mode' voi --flow-log truoc)")
+		return styleMuted.Render("chưa có flow nào (chạy 'mask run'/'mask mode' với --flow-log trước)")
 	}
 	var b strings.Builder
 	for i, l := range flows {
@@ -189,13 +208,13 @@ func (m Model) renderTraffic(w int) string {
 
 func (m Model) renderFindings(w int) string {
 	if m.projectDir == "" {
-		return styleMuted.Render("khong co project — khong doc duoc findings.json")
+		return styleMuted.Render("không có project — không đọc được findings.json")
 	}
 	if m.findErr != "" {
 		return styleBad.Render("✗ " + m.findErr)
 	}
 	if len(m.findings) == 0 {
-		return styleMuted.Render("chua co finding (chay 'mask scan' truoc)")
+		return styleMuted.Render("chưa có finding (chạy 'mask scan' trước)")
 	}
 	var b strings.Builder
 	for i, f := range m.findings {
@@ -211,28 +230,132 @@ func (m Model) renderFindings(w int) string {
 	return b.String()
 }
 
+// renderActionsPanel draws the right sidebar: just the command list plus a
+// one-line caption for whichever item the cursor is on - full captions for
+// everything at once was more clutter than help, so only the highlighted
+// one gets shown.
+func (m Model) renderActionsPanel(w, h int) string {
+	active := m.focus == focusActions
+	style := stylePanel
+	if active {
+		style = stylePanelActive
+	}
+	style = style.Width(w - 2).Height(h - 2)
+	var b strings.Builder
+	b.WriteString(styleBold.Render("ACTIONS"))
+	b.WriteString("\n")
+	if m.lastRun != "" {
+		runStyle := styleGood
+		if strings.HasPrefix(m.lastRun, "✗") {
+			runStyle = styleBad
+		}
+		b.WriteString(runStyle.Render(truncateW(m.lastRun, w-4)))
+		b.WriteString("\n")
+	}
+	b.WriteString("\n")
+	for i, spec := range actionSpecs {
+		line := spec.Name
+		if spec.Gated {
+			line += "  ⚠"
+		}
+		line = truncateW(line, w-4)
+		if active && i == m.actionIdx {
+			b.WriteString(styleSelected.Render(line))
+		} else {
+			b.WriteString(line)
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("\n")
+	b.WriteString(styleMuted.Render(truncateW(actionSpecs[m.actionIdx].Desc, w-4)))
+	return style.Render(b.String())
+}
+
+// renderActionFlow draws the input/confirm steps of the Actions flow inside
+// the main pane (more room than the sidebar for the argv/plan preview). A
+// command is launched via tea.ExecProcess (see finishAction/runAction),
+// which temporarily hands the real terminal to the mask binary itself, so
+// there's no "running" state to render here.
+func (m Model) renderActionFlow(w int) string {
+	var b strings.Builder
+	spec := actionSpecs[m.actionIdx]
+
+	switch m.actionStage {
+	case stageInput:
+		b.WriteString(styleBold.Render(spec.Name + " — nhập " + spec.ArgLabel + " (Enter tiếp, Esc hủy)"))
+		b.WriteString("\n")
+		b.WriteString(spec.ArgLabel + ": " + styleSelected.Render(m.actionInput+" "))
+		if m.actionErr != "" {
+			b.WriteString("\n")
+			b.WriteString(styleBad.Render("✗ " + m.actionErr))
+		}
+
+	case stageConfirm:
+		b.WriteString(styleBold.Render(spec.Name + " — xác nhận (Enter chạy thật, Esc hủy)"))
+		b.WriteString("\n")
+		argv := m.buildArgv(spec, m.actionInput, false)
+		b.WriteString(styleMuted.Render("mask " + strings.Join(argv, " ")))
+		b.WriteString("\n\n")
+		switch {
+		case m.actionErr != "":
+			b.WriteString(styleBad.Render("✗ " + m.actionErr))
+		case spec.HasPlan && m.actionPlan == nil:
+			b.WriteString(styleMuted.Render("đang tải plan..."))
+		case spec.HasPlan:
+			for _, s := range m.actionPlan.Steps {
+				gated := ""
+				if s.Gated {
+					gated = styleWarn.Render(" [GATED: " + s.Capability + "]")
+				}
+				b.WriteString(fmt.Sprintf("%d. %s%s\n", s.N, s.Desc, gated))
+			}
+			if spec.Gated {
+				b.WriteString(styleWarn.Render("⚠ mỗi bước [GATED] sẽ hỏi duyệt y/N riêng khi chạy thật (không batch)\n"))
+			}
+		case spec.Gated:
+			b.WriteString(styleWarn.Render("⚠ sẽ hỏi duyệt y/N khi chạy thật (không batch)\n"))
+		}
+	}
+	return b.String()
+}
+
 func (m Model) renderStatusBar() string {
-	hints := "↑/↓ chon  Tab chuyen  r lam moi  ? tro giup  q thoat"
+	hints := "↑/↓ chọn  Tab chuyển  l actions  r làm mới  ? trợ giúp  q thoát"
+	switch m.actionStage {
+	case stageInput:
+		hints = "gõ giá trị  Enter tiếp  Esc hủy  ctrl+c thoát"
+	case stageConfirm:
+		hints = "Enter chạy thật  Esc hủy  ctrl+c thoát"
+	default:
+		if m.focus == focusActions {
+			hints = "↑/↓ chọn action  Enter chạy  h quay lại  ? trợ giúp  q thoát"
+		}
+	}
 	return styleStatusBar.Width(m.width).Render(truncateW(hints, m.width))
 }
 
 func (m Model) renderHelp() string {
 	lines := []string{
-		styleBold.Render("MASK TUI — tro giup"),
+		styleBold.Render("MASK TUI — trợ giúp"),
 		"",
-		"↑/k, ↓/j   di chuyen trong danh sach dang xem",
-		"Tab        chuyen Log -> Findings -> Traffic",
-		"r          lam moi devices + log + findings",
-		"?          dong/mo man hinh nay",
-		"q, ctrl+c  thoat",
+		"↑/k, ↓/j   di chuyển trong danh sách đang xem",
+		"Tab        chuyển Log -> Findings -> Traffic",
+		"h/l        chuyển focus main <-> panel Actions (bên phải)",
+		"r          làm mới devices + log + findings",
+		"?          đóng/mở màn hình này",
+		"q, ctrl+c  thoát",
 		"",
-		styleMuted.Render("Traffic doc event `flow` tu audit.log (metadata: host/method/path/"),
-		styleMuted.Render("status/decrypted) - ghi boi 'mask run'/'mask mode --flow-log'. Khong"),
-		styleMuted.Render("co approval-queue song: duyet gated action hien qua --approve khi"),
-		styleMuted.Render("chay 'mask setup'/'teardown'/'mode'/'run' (can agent/MCP v1.x de"),
-		styleMuted.Render("duyet tu xa qua TUI)."),
+		styleMuted.Render("Actions (panel bên phải): l để focus, ↑/↓ chọn lệnh, Enter chạy"),
+		styleMuted.Render("(tham số còn thiếu sẽ hỏi trước, doctor/devices chạy ngay). Lệnh"),
+		styleMuted.Render("gated (setup/teardown) hiện bước thật qua --plan để xác nhận trước;"),
+		styleMuted.Render("khi chạy thật, TUI nhường hẳn terminal cho chính 'mask <lệnh>'"),
+		styleMuted.Render("(tea.ExecProcess) - duyệt y/N là CLI thật, từng bước riêng, không"),
+		styleMuted.Render("batch. Xong tự động resume + làm mới."),
 		"",
-		styleMuted.Render("nhan ? de quay lai"),
+		styleMuted.Render("Traffic đọc event `flow` từ audit.log (metadata: host/method/path/"),
+		styleMuted.Render("status/decrypted) - ghi bởi 'mask run'/'mask mode --flow-log'."),
+		"",
+		styleMuted.Render("nhấn ? để quay lại"),
 	}
 	return lipgloss.NewStyle().Padding(1, 2).Render(strings.Join(lines, "\n"))
 }

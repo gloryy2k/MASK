@@ -10,7 +10,7 @@ import (
 )
 
 func newTestModel() Model {
-	m := New(device.RealExecutor{}, "", nil, "", nil)
+	m := New(device.RealExecutor{}, "", nil, "", nil, "")
 	m.width, m.height = 100, 30
 	return m
 }

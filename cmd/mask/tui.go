@@ -37,7 +37,15 @@ func runTui() error {
 		proj, dir, projErr = core.LoadProject(flagProject)
 	}
 
-	m := tui.New(device.RealExecutor{}, flagProject, proj, dir, projErr)
+	// binPath is how the Actions tab launches real `mask <cmd>` subprocesses
+	// (tea.ExecProcess) - re-invoking the running binary itself, not a
+	// separate "mask" assumed to be on PATH.
+	binPath, err := os.Executable()
+	if err != nil {
+		binPath = os.Args[0]
+	}
+
+	m := tui.New(device.RealExecutor{}, flagProject, proj, dir, projErr, binPath)
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	if _, err := p.Run(); err != nil {
 		return emit("tui", nil, nil, &core.Error{Code: "tui.run_failed", Msg: err.Error(), Where: "tui"}, core.ExitGeneral)

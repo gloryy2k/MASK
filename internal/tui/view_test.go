@@ -9,10 +9,10 @@ import (
 )
 
 func TestViewBelowMinimumSizeShowsMessage(t *testing.T) {
-	m := New(device.RealExecutor{}, "t1", nil, "", nil)
+	m := New(device.RealExecutor{}, "t1", nil, "", nil, "")
 	m.width, m.height = 40, 10
 	out := m.View()
-	if !strings.Contains(out, "terminal qua nho") {
+	if !strings.Contains(out, "terminal quá nhỏ") {
 		t.Fatalf("expected a too-small message, got:\n%s", out)
 	}
 }
@@ -23,7 +23,7 @@ func TestViewRendersScopeBarAndTabs(t *testing.T) {
 		Target: core.Target{Package: "com.acme.bank"},
 		Scope:  core.Scope{AllowPackages: []string{"com.acme.bank"}},
 	}
-	m := New(device.RealExecutor{}, "acme-banking-2026", proj, "/tmp/acme", nil)
+	m := New(device.RealExecutor{}, "acme-banking-2026", proj, "/tmp/acme", nil, "")
 	m.width, m.height = 100, 30
 
 	out := m.View()
@@ -33,13 +33,13 @@ func TestViewRendersScopeBarAndTabs(t *testing.T) {
 	if !strings.Contains(out, "Log") || !strings.Contains(out, "Findings") {
 		t.Fatalf("main pane should show both tabs:\n%s", out)
 	}
-	if !strings.Contains(out, "thoat") {
+	if !strings.Contains(out, "thoát") {
 		t.Fatalf("status bar should show key hints:\n%s", out)
 	}
 }
 
 func TestViewNoProjectShowsGuidance(t *testing.T) {
-	m := New(device.RealExecutor{}, "", nil, "", nil)
+	m := New(device.RealExecutor{}, "", nil, "", nil, "")
 	m.width, m.height = 100, 30
 	out := m.View()
 	if !strings.Contains(out, "mask init") {
@@ -48,17 +48,17 @@ func TestViewNoProjectShowsGuidance(t *testing.T) {
 }
 
 func TestViewHelpOverlayToggles(t *testing.T) {
-	m := New(device.RealExecutor{}, "t1", nil, "", nil)
+	m := New(device.RealExecutor{}, "t1", nil, "", nil, "")
 	m.width, m.height = 100, 30
 	m.showHelp = true
 	out := m.View()
-	if !strings.Contains(out, "tro giup") {
+	if !strings.Contains(out, "trợ giúp") {
 		t.Fatalf("help overlay should render:\n%s", out)
 	}
 }
 
 func TestRenderTrafficShowsFlowEvents(t *testing.T) {
-	m := New(device.RealExecutor{}, "t1", &core.ProjectConfig{}, "/tmp/proj", nil)
+	m := New(device.RealExecutor{}, "t1", &core.ProjectConfig{}, "/tmp/proj", nil, "")
 	m.width, m.height = 100, 30
 	m.activeTab = tabTraffic
 	m.logLines = []LogLine{
@@ -77,7 +77,7 @@ func TestRenderTrafficShowsFlowEvents(t *testing.T) {
 }
 
 func TestRenderTrafficEmptyShowsGuidance(t *testing.T) {
-	m := New(device.RealExecutor{}, "t1", &core.ProjectConfig{}, "/tmp/proj", nil)
+	m := New(device.RealExecutor{}, "t1", &core.ProjectConfig{}, "/tmp/proj", nil, "")
 	m.width, m.height = 100, 30
 	out := m.renderTraffic(80)
 	if !strings.Contains(out, "mask run") {
@@ -86,7 +86,7 @@ func TestRenderTrafficEmptyShowsGuidance(t *testing.T) {
 }
 
 func TestViewQuittingIsBlank(t *testing.T) {
-	m := New(device.RealExecutor{}, "t1", nil, "", nil)
+	m := New(device.RealExecutor{}, "t1", nil, "", nil, "")
 	m.width, m.height = 100, 30
 	m.quitting = true
 	if out := m.View(); out != "" {
