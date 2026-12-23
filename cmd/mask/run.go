@@ -77,6 +77,12 @@ func runProfile(ex device.Executor, pkg string, o runOpts) error {
 		return exit(core.ExitOK)
 	}
 
+	lock, errResult := requireNoLiveDaemon("run", dir)
+	if errResult != nil {
+		return errResult
+	}
+	defer lock.Release()
+
 	audit, err := core.OpenAudit(dir)
 	if err != nil {
 		return emit("run", nil, nil, &core.Error{Code: "run.audit_failed", Msg: err.Error(), Where: "run"}, core.ExitGeneral)

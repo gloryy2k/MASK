@@ -77,6 +77,12 @@ func runMode(ex device.Executor, moduleName, pkg string, o modeOpts) error {
 		return exit(core.ExitOK)
 	}
 
+	lock, errResult := requireNoLiveDaemon("mode", dir)
+	if errResult != nil {
+		return errResult
+	}
+	defer lock.Release()
+
 	audit, err := core.OpenAudit(dir)
 	if err != nil {
 		return emit("mode", nil, nil, &core.Error{Code: "mode.audit_failed", Msg: err.Error(), Where: "mode"}, core.ExitGeneral)

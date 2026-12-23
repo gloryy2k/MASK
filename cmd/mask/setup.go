@@ -119,6 +119,12 @@ func runSetup(ex device.Executor, o setupOpts) error {
 		return exit(core.ExitOK)
 	}
 
+	lock, errResult := requireNoLiveDaemon("setup", dir)
+	if errResult != nil {
+		return errResult
+	}
+	defer lock.Release()
+
 	audit, err := core.OpenAudit(dir)
 	if err != nil {
 		return emit("setup", nil, nil, &core.Error{Code: "setup.audit_failed", Msg: err.Error(), Where: "setup"}, core.ExitGeneral)

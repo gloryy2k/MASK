@@ -41,6 +41,11 @@ func runTeardown(ex device.Executor, o teardownOpts) error {
 	if errResult != nil {
 		return errResult
 	}
+	lock, errResult := requireNoLiveDaemon("teardown", dir)
+	if errResult != nil {
+		return errResult
+	}
+	defer lock.Release()
 
 	audit, err := core.OpenAudit(dir)
 	if err != nil {
