@@ -19,7 +19,7 @@ type setupOpts struct {
 	caCertPath   string
 	proxyAddr    string
 	fridaVersion string
-	fridaBinPath string // local already-extracted frida-server binary; "" = skip push (binmgr download is a follow-on)
+	fridaBinPath string // local already-extracted frida-server binary; "" = auto-download via binmgr.Download
 	fridaPort    int
 	approve      bool
 }

@@ -1,6 +1,10 @@
 package main
 
-import "github.com/spf13/cobra"
+import (
+	"github.com/spf13/cobra"
+
+	"github.com/glory/mask/internal/core"
+)
 
 // Common flags every command accepts (CONTRACTS §9). --plan only has effect
 // on commands that touch a device; W1 ships none yet (init, doctor don't).
@@ -15,6 +19,7 @@ func newRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "mask",
 		Short:         "MASK — Android pentest orchestrator (setup, ssl-unpin, verify, report)",
+		Version:       "v0.1 (schema " + core.SchemaVersion + ")",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
@@ -24,6 +29,7 @@ func newRootCmd() *cobra.Command {
 	root.PersistentFlags().StringVar(&flagProject, "project", "", "project name (~/.mask/projects/<name>)")
 
 	root.AddCommand(newInitCmd())
+	root.AddCommand(newProjectCmd())
 	root.AddCommand(newDoctorCmd())
 	root.AddCommand(newDevicesCmd())
 	root.AddCommand(newSetupCmd())

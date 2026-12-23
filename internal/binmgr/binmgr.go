@@ -1,9 +1,9 @@
 // Package binmgr manages the frida-server binary: picking the right build
-// for a device's ABI, pushing/running it bound to 127.0.0.1 only, and tearing
-// it down (CLAUDE.md: "bind 127.0.0.1 + adb-forward, random port, teardown
-// khi xong/abort — đừng mở 27042 ra mạng"). Download/extraction of the
-// release asset is W2+ follow-on; this file covers the part that doesn't need
-// network access to test: naming, and the push/run/teardown argv steps.
+// for a device's ABI, downloading+extracting it (download.go), pushing/
+// running it bound to 127.0.0.1 only, and tearing it down (CLAUDE.md: "bind
+// 127.0.0.1 + adb-forward, random port, teardown khi xong/abort — đừng mở
+// 27042 ra mạng"). This file covers the part that doesn't need network
+// access to test: naming, and the push/run/teardown argv steps.
 package binmgr
 
 import (
