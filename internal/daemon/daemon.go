@@ -31,6 +31,7 @@ type Daemon struct {
 
 	ledger    *approvalLedger
 	auditFile *os.File
+	ctx       context.Context // long-lived, cancelled only by Close - see Context's doc comment
 	cancel    context.CancelFunc
 }
 
@@ -47,16 +48,28 @@ func New(proj *core.ProjectConfig, projectDir string) (*Daemon, error) {
 	state := &core.State{Project: proj.Name, Device: proj.Device}
 	queue := core.NewQueue(state)
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &Daemon{Project: proj, Bus: bus, Gate: gate, Queue: queue, approver: approver, ledger: newApprovalLedger(), auditFile: auditFile, cancel: cancel}
+	d := &Daemon{Project: proj, Bus: bus, Gate: gate, Queue: queue, approver: approver, ledger: newApprovalLedger(), auditFile: auditFile, ctx: ctx, cancel: cancel}
 	ledgerSub := bus.Subscribe() // synchronous: must be registered before New returns, see watch's doc comment
 	go d.ledger.watch(ctx, bus, ledgerSub)
 	return d, nil
 }
 
-// Close releases what New opened and stops the ledger's bus subscription.
+// Close releases what New opened, cancels Context, and stops the ledger's
+// bus subscription.
 func (d *Daemon) Close() error {
 	d.cancel()
 	return d.auditFile.Close()
+}
+
+// Context is long-lived (cancelled only by Close), for a gated action's
+// execution to keep running under once a tool call that submitted it has
+// already returned pending_approval - it must survive long after that
+// caller's own request context is gone, since that's the entire point of
+// pending_approval. Callers building a GatedAction.Run (or anything passed
+// to SubmitFunc) for this daemon should use this, not their own request's
+// ctx, for exactly that reason.
+func (d *Daemon) Context() context.Context {
+	return d.ctx
 }
 
 // CheckApproval answers `mask_check_approval` (CONTRACTS §6 MCP v1.x poll
@@ -84,7 +97,7 @@ type SubmitResult struct {
 // called.
 func (d *Daemon) Submit(ctx context.Context, action core.GatedAction) SubmitResult {
 	_, _, pendingID, err := d.runAsync(ctx, func() (*core.Envelope, int, error) {
-		return nil, 0, d.Gate.Execute(ctx, action)
+		return nil, 0, d.Gate.Execute(d.ctx, action)
 	})
 	if pendingID != "" {
 		return SubmitResult{Pending: true, ApprovalID: pendingID}
@@ -132,6 +145,12 @@ func (d *Daemon) runAsync(ctx context.Context, fn func() (*core.Envelope, int, e
 				d.submitMu.Unlock()
 				return nil, 0, id, nil
 			}
+		case <-ctx.Done():
+			// Only gives up on waiting to learn the outcome/pending id - fn
+			// itself keeps running under d.ctx (Context's doc comment),
+			// unaffected by the caller's own context ending.
+			d.submitMu.Unlock()
+			return nil, 0, "", ctx.Err()
 		}
 	}
 }

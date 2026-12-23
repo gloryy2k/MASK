@@ -53,11 +53,18 @@ func runServe() error {
 	}
 	defer d.Close()
 
+	mcpAddr, mcpToken, stopMCP, err := startMCPServer(d)
+	if err != nil {
+		return emit(command, nil, nil, &core.Error{Code: command + ".mcp_start_failed", Msg: err.Error(), Where: command}, core.ExitGeneral)
+	}
+	defer stopMCP()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go watchApprovals(ctx, d)
 
 	fmt.Printf("mask serve: project=%s pkg=%s device=%s - Ctrl+C de dung\n", proj.Name, proj.Target.Package, proj.Device)
+	fmt.Printf("mcp: http://%s/  (header: Authorization: Bearer %s)\n", mcpAddr, mcpToken)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
