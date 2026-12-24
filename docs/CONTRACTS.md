@@ -431,7 +431,7 @@ Exit 0 / 5 (verify `unknown`/hết rung) / 6 (hardened).
 
 **`mask report <pkg> --format md|json|html`** — Mục 8. `data` (với `--json`): report object. `--format md|html` ghi file, `data`:`{path}`. Exit 0.
 
-**`mask teardown [--revert-cert] [--revert-proxy]`** — detach + kill frida-server + gỡ. Events: `step`, `approval.requested` nếu gỡ cert (device-wide). `data`:`{reverted:["cert","proxy"], frida_killed:true, clean:true}`. Exit 0 / 4.
+**`mask teardown [--revert-cert] [--revert-proxy]`** — detach + kill frida-server + gỡ. Events: `step`, `approval.requested` nếu gỡ cert (device-wide). `data`:`{reverted:["cert","proxy"], frida_killed:true, clean:true}`; `clean` chỉ `true` khi **cả** thiết bị lẫn `project.yaml` đều thành công — nếu revert trên thiết bị xong nhưng ghi `project.yaml` lỗi (disk đầy, quyền...), `clean:false`, có thêm `persist_error` trong `data` và warning `teardown.persist_failed` (không phải `error` — thiết bị đã thực sự được gỡ), exit 5. Cùng cơ chế áp cho `mask setup`'s `persist_error`/warning `setup.persist_failed`. Exit 0 / 4 / 5.
 
 ## 10. Safety invariants, versioning & thứ tự implement
 

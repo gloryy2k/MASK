@@ -31,6 +31,15 @@ func Teardown(ctx context.Context, ex device.Executor, o TeardownOpts, actor cor
 
 	reverted := []string{}
 	fridaKilled := false
+	// saveErr: first error persisting the revert to project.yaml - see the
+	// matching comment in setup.go. Without it, teardown could report
+	// "clean": true for a device revert that project.yaml never recorded.
+	var saveErr error
+	trackSave := func(err error) {
+		if err != nil && saveErr == nil {
+			saveErr = err
+		}
+	}
 
 	// adb root first (not gated): userdebug AVD images ship no `su` binary at
 	// all (W0 finding) — `pkill`/`rm`/`remount` below need the adb shell itself
@@ -65,12 +74,12 @@ func Teardown(ctx context.Context, ex device.Executor, o TeardownOpts, actor cor
 				if errors.Is(err, core.ErrDenied) {
 					code = core.ExitDenied
 				}
-				return finishTeardown(bus, runID, reverted, fridaKilled, &core.Error{
+				return finishTeardown(bus, runID, reverted, fridaKilled, nil, &core.Error{
 					Code: "teardown.cert_denied", Msg: err.Error(), Where: "teardown",
 				}, code)
 			}
 			reverted = append(reverted, "cert")
-			_ = proj.SetLastSetup(dir, func(s *core.SetupState) { s.CertHash, s.CertRemotePath = "", "" })
+			trackSave(proj.SetLastSetup(dir, func(s *core.SetupState) { s.CertHash, s.CertRemotePath = "", "" }))
 			bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 3, "n": 4, "name": "revert cert", "status": "ok"}})
 		}
 	} else {
@@ -92,26 +101,36 @@ func Teardown(ctx context.Context, ex device.Executor, o TeardownOpts, actor cor
 			if errors.Is(err, core.ErrDenied) {
 				code = core.ExitDenied
 			}
-			return finishTeardown(bus, runID, reverted, fridaKilled, &core.Error{
+			return finishTeardown(bus, runID, reverted, fridaKilled, nil, &core.Error{
 				Code: "teardown.proxy_denied", Msg: err.Error(), Where: "teardown",
 			}, code)
 		}
 		reverted = append(reverted, "proxy")
-		_ = proj.SetLastSetup(dir, func(s *core.SetupState) { s.ProxyAddr = "" })
+		trackSave(proj.SetLastSetup(dir, func(s *core.SetupState) { s.ProxyAddr = "" }))
 		bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 4, "n": 4, "name": "revert proxy", "status": "ok"}})
 	} else {
 		bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 4, "n": 4, "name": "revert proxy", "status": "skipped"}})
 	}
 
-	_ = proj.SaveLocked(dir)
-	return finishTeardown(bus, runID, reverted, fridaKilled, nil, core.ExitOK)
+	trackSave(proj.SaveLocked(dir))
+	code := core.ExitOK
+	if saveErr != nil {
+		code = core.ExitPartial
+	}
+	return finishTeardown(bus, runID, reverted, fridaKilled, saveErr, nil, code)
 }
 
 // finishTeardown builds the result envelope - Teardown's callers (the CLI's
 // runTeardown, the MCP tool) decide for themselves whether/how to print it.
-func finishTeardown(bus *core.Bus, runID string, reverted []string, fridaKilled bool, errPayload *core.Error, code int) (*core.Envelope, int) {
-	clean := errPayload == nil
+// clean is false whenever saveErr != nil: a device revert that project.yaml
+// never recorded must not be reported as a clean teardown (ponytail-audit
+// finding 4) - a later `mask setup`/`teardown` would read the stale state back.
+func finishTeardown(bus *core.Bus, runID string, reverted []string, fridaKilled bool, saveErr error, errPayload *core.Error, code int) (*core.Envelope, int) {
+	clean := errPayload == nil && saveErr == nil
 	data := map[string]any{"reverted": reverted, "frida_killed": fridaKilled, "clean": clean}
+	if saveErr != nil {
+		data["persist_error"] = saveErr.Error()
+	}
 	bus.Publish(core.Event{RunID: runID, Type: "action.done", Fields: map[string]any{
 		"action": "teardown", "status": StatusOf(clean),
 	}})
@@ -119,6 +138,8 @@ func finishTeardown(bus *core.Bus, runID string, reverted []string, fridaKilled 
 	env := core.NewEnvelope("teardown", &runID2, data)
 	if errPayload != nil {
 		env.Fail(errPayload)
+	} else if saveErr != nil {
+		env.AddWarning("teardown.persist_failed", "da revert tren thiet bi nhung khong luu duoc project.yaml: "+saveErr.Error())
 	}
 	return env, code
 }

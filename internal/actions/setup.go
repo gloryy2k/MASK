@@ -54,6 +54,16 @@ func Setup(ctx context.Context, ex device.Executor, bus *core.Bus, gate *core.Ga
 		Fields: map[string]any{"action": "setup", "target": serial}})
 
 	data := map[string]any{}
+	// saveErr: first error from persisting LastSetup to project.yaml. A device
+	// mutation can succeed while the write fails (disk full, permissions) -
+	// track it so the envelope doesn't report plain "ok" for a run whose
+	// result a future `mask setup`/`teardown` can no longer see on disk.
+	var saveErr error
+	trackSave := func(err error) {
+		if err != nil && saveErr == nil {
+			saveErr = err
+		}
+	}
 	n, total := 0, 5
 	step := func(name, status string) {
 		n++
@@ -67,7 +77,7 @@ func Setup(ctx context.Context, ex device.Executor, bus *core.Bus, gate *core.Ga
 	step("probe device", "ok")
 
 	if cap.Kind != "emulator" {
-		return finishSetup(bus, runID, target, data, started, &core.Error{
+		return finishSetup(bus, runID, target, data, started, nil, &core.Error{
 			Code: "setup.real_device_unsupported", Where: "setup",
 			Msg:  "cai cert tren may thuc (module/bind-mount) chua ho tro o v0.1",
 			Hint: safety.Hint("setup.real_device_unsupported"),
@@ -115,7 +125,7 @@ func Setup(ctx context.Context, ex device.Executor, bus *core.Bus, gate *core.Ga
 			fridaInfo["port"] = o.FridaPort
 			fridaInfo["running"] = true
 			fridaOK = true
-			_ = proj.SetLastSetup(dir, func(s *core.SetupState) { s.FridaPort = o.FridaPort })
+			trackSave(proj.SetLastSetup(dir, func(s *core.SetupState) { s.FridaPort = o.FridaPort }))
 		}
 	}
 	data["frida"] = fridaInfo
@@ -129,8 +139,8 @@ func Setup(ctx context.Context, ex device.Executor, bus *core.Bus, gate *core.Ga
 		certInfo["error"] = hashErr.Error()
 		data["cert"] = certInfo
 		step("install system CA", "error")
-		_ = proj.SaveLocked(dir)
-		return finishSetup(bus, runID, target, data, started, &core.Error{
+		trackSave(proj.SaveLocked(dir))
+		return finishSetup(bus, runID, target, data, started, saveErr, &core.Error{
 			Code: "setup.cert_hash_failed", Msg: hashErr.Error(), Where: "setup",
 			Hint: "kiem tra --ca-cert la file PEM hop le va openssl co trong PATH",
 		}, core.ExitGeneral)
@@ -145,12 +155,12 @@ func Setup(ctx context.Context, ex device.Executor, bus *core.Bus, gate *core.Ga
 		certInfo["error"] = certErr.Error()
 		data["cert"] = certInfo
 		step("install system CA", "denied")
-		_ = proj.SaveLocked(dir)
+		trackSave(proj.SaveLocked(dir))
 		code := core.ExitGeneral
 		if errors.Is(certErr, core.ErrDenied) {
 			code = core.ExitDenied
 		}
-		return finishSetup(bus, runID, target, data, started, &core.Error{
+		return finishSetup(bus, runID, target, data, started, saveErr, &core.Error{
 			Code: "setup.cert_denied", Msg: certErr.Error(), Where: "setup",
 			Hint: "chay lai voi --approve neu ban chinh la nguoi duyet hanh dong device-wide nay",
 		}, code)
@@ -162,10 +172,10 @@ func Setup(ctx context.Context, ex device.Executor, bus *core.Bus, gate *core.Ga
 	certInfo["note"] = "verify qua kenh pinning-free (chrome/curl-test-app) chua chay o v0.1 - can thiet bi thuc"
 	data["cert"] = certInfo
 	step("install system CA", "ok")
-	_ = proj.SetLastSetup(dir, func(s *core.SetupState) {
+	trackSave(proj.SetLastSetup(dir, func(s *core.SetupState) {
 		s.CertHash = hash
 		s.CertRemotePath = remote
-	})
+	}))
 
 	// Step 5: proxy (GATED, device-wide).
 	step("proxy", "running")
@@ -185,31 +195,34 @@ func Setup(ctx context.Context, ex device.Executor, bus *core.Bus, gate *core.Ga
 			proxyInfo["error"] = proxyErr.Error()
 			data["proxy"] = proxyInfo
 			step("proxy", "denied")
-			_ = proj.SaveLocked(dir)
+			trackSave(proj.SaveLocked(dir))
 			code := core.ExitGeneral
 			if errors.Is(proxyErr, core.ErrDenied) {
 				code = core.ExitDenied
 			}
-			return finishSetup(bus, runID, target, data, started, &core.Error{
+			return finishSetup(bus, runID, target, data, started, saveErr, &core.Error{
 				Code: "setup.proxy_denied", Msg: proxyErr.Error(), Where: "setup",
 			}, code)
 		}
 		proxyInfo["on"] = true
 		data["proxy"] = proxyInfo
 		step("proxy", "ok")
-		_ = proj.SetLastSetup(dir, func(s *core.SetupState) { s.ProxyAddr = o.ProxyAddr })
+		trackSave(proj.SetLastSetup(dir, func(s *core.SetupState) { s.ProxyAddr = o.ProxyAddr }))
 	}
 
-	_ = proj.SaveLocked(dir)
+	trackSave(proj.SaveLocked(dir))
 
-	partial := !fridaOK || certInfo["verified"] != true
+	partial := !fridaOK || certInfo["verified"] != true || saveErr != nil
 	if partial {
-		return finishSetup(bus, runID, target, data, started, nil, core.ExitPartial)
+		return finishSetup(bus, runID, target, data, started, saveErr, nil, core.ExitPartial)
 	}
-	return finishSetup(bus, runID, target, data, started, nil, core.ExitOK)
+	return finishSetup(bus, runID, target, data, started, saveErr, nil, core.ExitOK)
 }
 
-func finishSetup(bus *core.Bus, runID, target string, data map[string]any, started time.Time, errPayload *core.Error, code int) (*core.Envelope, int) {
+func finishSetup(bus *core.Bus, runID, target string, data map[string]any, started time.Time, saveErr error, errPayload *core.Error, code int) (*core.Envelope, int) {
+	if saveErr != nil {
+		data["persist_error"] = saveErr.Error()
+	}
 	data["elapsed_ms"] = time.Since(started).Milliseconds()
 	status := "ok"
 	if errPayload != nil {
@@ -225,7 +238,11 @@ func finishSetup(bus *core.Bus, runID, target string, data map[string]any, start
 	if errPayload != nil {
 		env.Fail(errPayload)
 	} else if code == core.ExitPartial {
-		env.AddWarning("setup.partial", "setup hoan thanh mot phan - xem data de biet buoc nao chua xong")
+		if saveErr != nil {
+			env.AddWarning("setup.persist_failed", "da thuc hien tren thiet bi nhung khong luu duoc project.yaml: "+saveErr.Error())
+		} else {
+			env.AddWarning("setup.partial", "setup hoan thanh mot phan - xem data de biet buoc nao chua xong")
+		}
 	}
 	return env, code
 }
