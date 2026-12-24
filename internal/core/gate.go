@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // ErrDenied is returned by Gate.Execute when a gated action is not approved,
@@ -88,6 +89,7 @@ type Gate struct {
 	Approver Approver
 	Scope    *Scope
 
+	idMu   sync.Mutex
 	nextID int
 }
 
@@ -120,9 +122,8 @@ func (g *Gate) Execute(ctx context.Context, a GatedAction) error {
 		return a.Run()
 	}
 
-	g.nextID++
 	req := ApprovalRequest{
-		ApprovalID:   "ap" + strconv.Itoa(g.nextID),
+		ApprovalID:   "ap" + strconv.Itoa(g.nextApprovalID()),
 		Title:        a.Title,
 		Capabilities: a.Capabilities,
 		DeviceWide:   strings.HasPrefix(a.Target, "device:"),
@@ -153,6 +154,17 @@ func (g *Gate) Execute(ctx context.Context, a GatedAction) error {
 		return ErrDenied
 	}
 	return a.Run()
+}
+
+// nextApprovalID allocates a unique id even when two gated actions reach
+// Execute concurrently (e.g. mask serve running a human CLI command and an
+// MCP agent command on the same project at once) - without the lock, two
+// callers can read the same g.nextID and collide on one approval_id.
+func (g *Gate) nextApprovalID() int {
+	g.idMu.Lock()
+	defer g.idMu.Unlock()
+	g.nextID++
+	return g.nextID
 }
 
 // decide asks the Approver, default-denying (timeout) when there is none or

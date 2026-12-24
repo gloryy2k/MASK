@@ -40,22 +40,23 @@ func Teardown(ctx context.Context, ex device.Executor, o TeardownOpts, actor cor
 	bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 1, "n": 4, "name": "adb root", "status": StatusOf(rootErr == nil)}})
 
 	bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 2, "n": 4, "name": "kill frida-server", "status": "running"}})
-	if proj.LastSetup.FridaPort != 0 {
+	snapshot := proj.LastSetupSnapshot()
+	if snapshot.FridaPort != 0 {
 		_, runErr := core.RunHarness(ctx, "teardown", false, func(s core.PlanStep) error {
 			_, _, e := ex.Exec(ctx, s.Argv)
 			return e
-		}, binmgr.TeardownPlan(serial, proj.LastSetup.FridaPort)...)
+		}, binmgr.TeardownPlan(serial, snapshot.FridaPort)...)
 		fridaKilled = runErr == nil
 	}
 	bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 2, "n": 4, "name": "kill frida-server", "status": StatusOf(fridaKilled)}})
 
 	bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 3, "n": 4, "name": "revert cert", "status": "running"}})
 	if o.RevertCert {
-		if proj.LastSetup.CertHash == "" {
+		if snapshot.CertHash == "" {
 			bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 3, "n": 4, "name": "revert cert", "status": "skipped"}})
 		} else {
 			err := RunGatedSteps(ctx, gate, actor, target, "go system CA",
-				certinstall.RevertPlan(serial, proj.LastSetup.CertHash), func(s core.PlanStep) error {
+				certinstall.RevertPlan(serial, snapshot.CertHash), func(s core.PlanStep) error {
 					_, _, e := ex.Exec(ctx, s.Argv)
 					return e
 				})
@@ -69,7 +70,7 @@ func Teardown(ctx context.Context, ex device.Executor, o TeardownOpts, actor cor
 				}, code)
 			}
 			reverted = append(reverted, "cert")
-			proj.LastSetup.CertHash, proj.LastSetup.CertRemotePath = "", ""
+			_ = proj.SetLastSetup(dir, func(s *core.SetupState) { s.CertHash, s.CertRemotePath = "", "" })
 			bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 3, "n": 4, "name": "revert cert", "status": "ok"}})
 		}
 	} else {
@@ -77,7 +78,7 @@ func Teardown(ctx context.Context, ex device.Executor, o TeardownOpts, actor cor
 	}
 
 	bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 4, "n": 4, "name": "revert proxy", "status": "running"}})
-	if o.RevertProxy && proj.LastSetup.ProxyAddr != "" {
+	if o.RevertProxy && snapshot.ProxyAddr != "" {
 		err := gate.Execute(ctx, core.GatedAction{
 			Actor: actor, Capabilities: []string{"device.wide.proxy"}, Target: target, Title: "tat global proxy",
 			Argv: []string{"adb", "-s", serial, "shell", "settings", "put", "global", "http_proxy", ":0"},
@@ -96,13 +97,13 @@ func Teardown(ctx context.Context, ex device.Executor, o TeardownOpts, actor cor
 			}, code)
 		}
 		reverted = append(reverted, "proxy")
-		proj.LastSetup.ProxyAddr = ""
+		_ = proj.SetLastSetup(dir, func(s *core.SetupState) { s.ProxyAddr = "" })
 		bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 4, "n": 4, "name": "revert proxy", "status": "ok"}})
 	} else {
 		bus.Publish(core.Event{RunID: runID, Type: "step", Fields: map[string]any{"i": 4, "n": 4, "name": "revert proxy", "status": "skipped"}})
 	}
 
-	_ = proj.Save(dir)
+	_ = proj.SaveLocked(dir)
 	return finishTeardown(bus, runID, reverted, fridaKilled, nil, core.ExitOK)
 }
 

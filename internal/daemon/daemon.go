@@ -16,15 +16,14 @@ import (
 const DefaultApprovalTimeout = 15 * time.Minute
 
 // Daemon is the one long-lived Core per project that `mask serve` keeps
-// alive: a single Bus/Gate/Queue instance many calls share, instead of each
-// CLI command building its own and exiting. It holds the only asyncApprover
-// for the project, so approvals submitted from different callers (an MCP
-// tool call, a human in the TUI) are resolved through the same place.
+// alive: a single Bus/Gate instance many calls share, instead of each CLI
+// command building its own and exiting. It holds the only asyncApprover for
+// the project, so approvals submitted from different callers (an MCP tool
+// call, a human in the TUI) are resolved through the same place.
 type Daemon struct {
 	Project *core.ProjectConfig
 	Bus     *core.Bus
 	Gate    *core.Gate
-	Queue   *core.Queue
 
 	approver *asyncApprover
 	submitMu sync.Mutex // serializes the short correlate-the-approval_id phase of Submit, not a.Run()
@@ -45,10 +44,8 @@ func New(proj *core.ProjectConfig, projectDir string) (*Daemon, error) {
 	bus := core.NewBus(core.AuditWriter(auditFile, nil))
 	approver := newAsyncApprover(DefaultApprovalTimeout)
 	gate := core.NewGate(bus, approver, &proj.Scope)
-	state := &core.State{Project: proj.Name, Device: proj.Device}
-	queue := core.NewQueue(state)
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &Daemon{Project: proj, Bus: bus, Gate: gate, Queue: queue, approver: approver, ledger: newApprovalLedger(), auditFile: auditFile, ctx: ctx, cancel: cancel}
+	d := &Daemon{Project: proj, Bus: bus, Gate: gate, approver: approver, ledger: newApprovalLedger(), auditFile: auditFile, ctx: ctx, cancel: cancel}
 	ledgerSub := bus.Subscribe() // synchronous: must be registered before New returns, see watch's doc comment
 	go d.ledger.watch(ctx, bus, ledgerSub)
 	return d, nil

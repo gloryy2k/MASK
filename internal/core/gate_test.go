@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"io"
+	"sync"
 	"testing"
 )
 
@@ -125,6 +126,58 @@ func TestGateSelfAttestScopeNeverBlocks(t *testing.T) {
 	}
 	if !ran {
 		t.Fatal("self-attest out-of-scope should still run (warn only)")
+	}
+}
+
+// idCollectingApprover records every ApprovalID it's asked to decide, so a
+// concurrency test can check none collided.
+type idCollectingApprover struct {
+	mu  sync.Mutex
+	ids []string
+}
+
+func (a *idCollectingApprover) Approve(_ context.Context, req ApprovalRequest) (Decision, error) {
+	a.mu.Lock()
+	a.ids = append(a.ids, req.ApprovalID)
+	a.mu.Unlock()
+	return DecisionAllow, nil
+}
+
+// TestGateExecuteConcurrentAssignsUniqueApprovalIDs: `mask serve` lets more
+// than one gated action run against the same Gate at once (an MCP agent and
+// a human CLI/TUI both submitting to the same daemon) - run.go previously
+// incremented nextID with no lock, so two Execute calls racing on it could
+// get the same approval_id (a human approving what they think is one action
+// could approve a different one). go test -race must find nothing here, and
+// every approval_id handed out must be unique.
+func TestGateExecuteConcurrentAssignsUniqueApprovalIDs(t *testing.T) {
+	approver := &idCollectingApprover{}
+	g := NewGate(NewBus(io.Discard), approver, nil)
+
+	const n = 50
+	var wg sync.WaitGroup
+	wg.Add(n)
+	for i := 0; i < n; i++ {
+		go func() {
+			defer wg.Done()
+			_ = g.Execute(context.Background(), GatedAction{
+				Capabilities: []string{"device.wide.proxy"},
+				Target:       "device:emulator-5554",
+				Run:          func() error { return nil },
+			})
+		}()
+	}
+	wg.Wait()
+
+	if len(approver.ids) != n {
+		t.Fatalf("want %d approvals recorded, got %d", n, len(approver.ids))
+	}
+	seen := make(map[string]bool, n)
+	for _, id := range approver.ids {
+		if seen[id] {
+			t.Fatalf("approval_id %q handed out more than once: %v", id, approver.ids)
+		}
+		seen[id] = true
 	}
 }
 

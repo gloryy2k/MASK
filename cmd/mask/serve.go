@@ -33,7 +33,7 @@ func newServeCmd() *cobra.Command {
 	return cmd
 }
 
-// runServe keeps one project's Core (Bus/Gate/Queue) alive across many
+// runServe keeps one project's Core (Bus/Gate) alive across many
 // calls instead of each CLI command building its own and exiting - what
 // Phase 3's MCP tools and Phase 4's TUI Approvals view will both talk to.
 // At most one `mask serve` per project: it holds serve.lock for its whole

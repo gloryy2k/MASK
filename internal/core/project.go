@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 )
@@ -89,6 +90,54 @@ type ProjectConfig struct {
 	Device        string     `yaml:"device,omitempty" json:"device,omitempty"`
 	Profile       string     `yaml:"profile,omitempty" json:"profile,omitempty"`
 	LastSetup     SetupState `yaml:"last_setup,omitempty" json:"last_setup,omitempty"`
+
+	mu sync.Mutex
+}
+
+// projectYAML mirrors ProjectConfig's data fields for (de)serialization
+// only. yaml.v3 walks a struct's fields via reflection even when unexported
+// (to check zero-ness for omitempty) - marshaling *ProjectConfig directly
+// would touch mu's own memory that way, racing with a concurrent Lock/Unlock
+// on it from another goroutine. Save/LoadProject (de)serialize this
+// mutex-free twin instead so yaml's reflection never sees mu at all.
+type projectYAML struct {
+	SchemaVersion string     `yaml:"schema_version"`
+	Name          string     `yaml:"name"`
+	Target        Target     `yaml:"target"`
+	Scope         Scope      `yaml:"scope"`
+	Device        string     `yaml:"device,omitempty"`
+	Profile       string     `yaml:"profile,omitempty"`
+	LastSetup     SetupState `yaml:"last_setup,omitempty"`
+}
+
+// LastSetupSnapshot returns a copy of LastSetup. mask serve can run more
+// than one gated action against the same project at once (an MCP agent and
+// a human CLI/TUI) - a plain `proj.LastSetup.X` read in that case can race
+// with SetLastSetup/SaveLocked below.
+func (p *ProjectConfig) LastSetupSnapshot() SetupState {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.LastSetup
+}
+
+// SetLastSetup mutates LastSetup via fn and persists the result as one
+// locked step, so two concurrent callers (e.g. mask_setup from an agent and
+// mask_teardown from a human, same project) can't interleave their writes
+// or saves.
+func (p *ProjectConfig) SetLastSetup(dir string, fn func(*SetupState)) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	fn(&p.LastSetup)
+	return p.Save(dir)
+}
+
+// SaveLocked persists a checkpoint (no LastSetup change of its own) under
+// the same lock as SetLastSetup, for the error paths in Setup/Teardown that
+// just need to flush progress recorded earlier in the same call.
+func (p *ProjectConfig) SaveLocked(dir string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.Save(dir)
 }
 
 // ProjectsRoot is ~/.mask/projects.
@@ -121,7 +170,10 @@ func (p *ProjectConfig) Save(dir string) error {
 		return err
 	}
 	defer lock.Release()
-	b, err := yaml.Marshal(p)
+	b, err := yaml.Marshal(projectYAML{
+		SchemaVersion: p.SchemaVersion, Name: p.Name, Target: p.Target, Scope: p.Scope,
+		Device: p.Device, Profile: p.Profile, LastSetup: p.LastSetup,
+	})
 	if err != nil {
 		return err
 	}
@@ -139,9 +191,12 @@ func LoadProject(name string) (*ProjectConfig, string, error) {
 	if err != nil {
 		return nil, dir, fmt.Errorf("read project.yaml: %w", err)
 	}
-	var p ProjectConfig
-	if err := yaml.Unmarshal(b, &p); err != nil {
+	var y projectYAML
+	if err := yaml.Unmarshal(b, &y); err != nil {
 		return nil, dir, fmt.Errorf("parse project.yaml: %w", err)
 	}
-	return &p, dir, nil
+	return &ProjectConfig{
+		SchemaVersion: y.SchemaVersion, Name: y.Name, Target: y.Target, Scope: y.Scope,
+		Device: y.Device, Profile: y.Profile, LastSetup: y.LastSetup,
+	}, dir, nil
 }

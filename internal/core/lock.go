@@ -11,7 +11,7 @@ import (
 var ErrLocked = errors.New("core: project is locked by another mask process")
 
 // Lock is a project-level advisory lock - not OS-level flock, just a PID
-// file. internal/core's own Queue (state.go) only serializes within one
+// file. ProjectConfig's own mutex (project.go) only serializes within one
 // process; this is what stops a second OS process (a one-shot CLI command,
 // or a long-lived `mask serve`) from mutating the same project at the same
 // time. A stale lock (owner PID no longer running, e.g. after a crash) is

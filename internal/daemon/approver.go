@@ -1,6 +1,6 @@
 // Package daemon holds the long-lived, single-project state `mask serve`
 // keeps alive across many calls - unlike every other command, which builds
-// a fresh internal/core.Bus/Gate/Queue per invocation and exits. It adds no
+// a fresh internal/core.Bus/Gate per invocation and exits. It adds no
 // new internal/core API: it's just a caller that happens to live longer and
 // subscribes to the Bus the same way the TUI already does (PLAN.md Part 4 -
 // agent is "just another actor hitting the same gate").

@@ -74,7 +74,7 @@ func PlanStepForModule(moduleName, pkg string, proj *core.ProjectConfig, o ModeO
 	if len(ladder) == 0 {
 		return core.PlanStep{}, errNoFeasibleMode
 	}
-	target := modes.Target{Host: "127.0.0.1", Port: proj.LastSetup.FridaPort}
+	target := modes.Target{Host: "127.0.0.1", Port: proj.LastSetupSnapshot().FridaPort}
 	argv, err := modes.BuildArgv(o.FridaBin, target, mod, ladder[0], pkg, 0)
 	if err != nil {
 		return core.PlanStep{}, err
@@ -183,7 +183,7 @@ func RunModule(ctx context.Context, ex device.Executor, moduleName, pkg, serial,
 		}, core.ExitUnsupport
 	}
 
-	target := modes.Target{Host: "127.0.0.1", Port: proj.LastSetup.FridaPort}
+	target := modes.Target{Host: "127.0.0.1", Port: proj.LastSetupSnapshot().FridaPort}
 	gtarget := "app:" + pkg
 
 	in := modes.RunInput{
@@ -231,7 +231,7 @@ func RunModule(ctx context.Context, ex device.Executor, moduleName, pkg, serial,
 // Mode runs one module end to end (CONTRACTS §9 mode) — the non-plan,
 // non-printing half of `mask mode`'s logic, reused as-is by the MCP tool.
 func Mode(ctx context.Context, ex device.Executor, bus *core.Bus, gate *core.Gate, actor core.Actor, proj *core.ProjectConfig, dir, serial, moduleName, pkg string, o ModeOpts) (*core.Envelope, int) {
-	if proj.LastSetup.FridaPort == 0 {
+	if proj.LastSetupSnapshot().FridaPort == 0 {
 		return failEnvelope("mode", &core.Error{
 			Code: "mode.no_frida_port", Msg: "chua co frida-server dang chay", Where: "mode",
 			Hint: "chay 'mask setup --frida-server-bin ...' truoc",

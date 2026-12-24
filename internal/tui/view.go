@@ -88,12 +88,13 @@ func (m Model) renderDevices(w, h int) string {
 		}
 	}
 	if m.project != nil {
+		setup := m.project.LastSetupSnapshot()
 		b.WriteString("\n")
 		b.WriteString(styleHeader.Render("SETUP"))
 		b.WriteString("\n")
-		b.WriteString(truncateW(presenceLine("cert", m.project.LastSetup.CertHash), w-4))
+		b.WriteString(truncateW(presenceLine("cert", setup.CertHash), w-4))
 		b.WriteString("\n")
-		b.WriteString(truncateW(presenceLine("proxy", m.project.LastSetup.ProxyAddr), w-4))
+		b.WriteString(truncateW(presenceLine("proxy", setup.ProxyAddr), w-4))
 	}
 	return style.Render(b.String())
 }

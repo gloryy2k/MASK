@@ -75,7 +75,7 @@ func findingFor(mod *modes.Module, result modes.RunOutput) (mastg.Finding, bool)
 // run) — the non-plan, non-printing half of `mask run`'s logic, reused
 // as-is by the MCP tool.
 func Run(ctx context.Context, ex device.Executor, bus *core.Bus, gate *core.Gate, actor core.Actor, proj *core.ProjectConfig, dir, serial, pkg, profileName string, o ModeOpts) (*core.Envelope, int) {
-	if proj.LastSetup.FridaPort == 0 {
+	if proj.LastSetupSnapshot().FridaPort == 0 {
 		return failEnvelope("run", &core.Error{
 			Code: "run.no_frida_port", Msg: "chua co frida-server dang chay", Where: "run",
 			Hint: "chay 'mask setup --frida-server-bin ...' truoc",

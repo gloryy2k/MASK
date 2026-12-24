@@ -115,7 +115,7 @@ func Setup(ctx context.Context, ex device.Executor, bus *core.Bus, gate *core.Ga
 			fridaInfo["port"] = o.FridaPort
 			fridaInfo["running"] = true
 			fridaOK = true
-			proj.LastSetup.FridaPort = o.FridaPort
+			_ = proj.SetLastSetup(dir, func(s *core.SetupState) { s.FridaPort = o.FridaPort })
 		}
 	}
 	data["frida"] = fridaInfo
@@ -129,7 +129,7 @@ func Setup(ctx context.Context, ex device.Executor, bus *core.Bus, gate *core.Ga
 		certInfo["error"] = hashErr.Error()
 		data["cert"] = certInfo
 		step("install system CA", "error")
-		_ = proj.Save(dir)
+		_ = proj.SaveLocked(dir)
 		return finishSetup(bus, runID, target, data, started, &core.Error{
 			Code: "setup.cert_hash_failed", Msg: hashErr.Error(), Where: "setup",
 			Hint: "kiem tra --ca-cert la file PEM hop le va openssl co trong PATH",
@@ -145,7 +145,7 @@ func Setup(ctx context.Context, ex device.Executor, bus *core.Bus, gate *core.Ga
 		certInfo["error"] = certErr.Error()
 		data["cert"] = certInfo
 		step("install system CA", "denied")
-		_ = proj.Save(dir)
+		_ = proj.SaveLocked(dir)
 		code := core.ExitGeneral
 		if errors.Is(certErr, core.ErrDenied) {
 			code = core.ExitDenied
@@ -162,8 +162,10 @@ func Setup(ctx context.Context, ex device.Executor, bus *core.Bus, gate *core.Ga
 	certInfo["note"] = "verify qua kenh pinning-free (chrome/curl-test-app) chua chay o v0.1 - can thiet bi thuc"
 	data["cert"] = certInfo
 	step("install system CA", "ok")
-	proj.LastSetup.CertHash = hash
-	proj.LastSetup.CertRemotePath = remote
+	_ = proj.SetLastSetup(dir, func(s *core.SetupState) {
+		s.CertHash = hash
+		s.CertRemotePath = remote
+	})
 
 	// Step 5: proxy (GATED, device-wide).
 	step("proxy", "running")
@@ -183,7 +185,7 @@ func Setup(ctx context.Context, ex device.Executor, bus *core.Bus, gate *core.Ga
 			proxyInfo["error"] = proxyErr.Error()
 			data["proxy"] = proxyInfo
 			step("proxy", "denied")
-			_ = proj.Save(dir)
+			_ = proj.SaveLocked(dir)
 			code := core.ExitGeneral
 			if errors.Is(proxyErr, core.ErrDenied) {
 				code = core.ExitDenied
@@ -195,10 +197,10 @@ func Setup(ctx context.Context, ex device.Executor, bus *core.Bus, gate *core.Ga
 		proxyInfo["on"] = true
 		data["proxy"] = proxyInfo
 		step("proxy", "ok")
-		proj.LastSetup.ProxyAddr = o.ProxyAddr
+		_ = proj.SetLastSetup(dir, func(s *core.SetupState) { s.ProxyAddr = o.ProxyAddr })
 	}
 
-	_ = proj.Save(dir)
+	_ = proj.SaveLocked(dir)
 
 	partial := !fridaOK || certInfo["verified"] != true
 	if partial {
